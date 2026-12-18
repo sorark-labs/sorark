@@ -373,5 +373,37 @@ pub fn __constructor(env: Env, admin: Address, fee_recipient: Address)"#,
             good_example: r#"pub fn __constructor(env: Env, admin: Address, fee_recipient: Address) { /* ... */ }
 pub fn migrate(env: Env, fee_recipient: Address) { /* initialize v2 state */ }"#,
         },
+        RuleDescriptor {
+            id: "ARK-XCALL-001",
+            title: "State Mutation After External Contract Call (CEI)",
+            category: RuleCategory::StorageSafety,
+            default_severity: Severity::Warning,
+            description: "Detects storage set, update, or remove operations that run after env.invoke_contract or a *Client method call in the same function. A callee that re-enters the contract observes stale state.",
+            remediation: "Perform all storage writes before making external calls (Checks-Effects-Interactions).",
+            bad_example: r#"env.invoke_contract::<()>(&token, &transfer, args);
+env.storage().persistent().set(&DataKey::Balance(user), &0i128);"#,
+            good_example: r#"env.storage().persistent().set(&DataKey::Balance(user.clone()), &0i128);
+env.invoke_contract::<()>(&token, &transfer, args);"#,
+        },
+        RuleDescriptor {
+            id: "ARK-PANIC-001",
+            title: "Unchecked Unwrap on Storage Get in Entrypoint",
+            category: RuleCategory::StorageSafety,
+            default_severity: Severity::Info,
+            description: "Detects .unwrap() or .expect() chained on env.storage().<tier>().get(...) in public entrypoints. A missing or archived key traps the invocation with an opaque host error.",
+            remediation: "Return a #[contracterror] variant with ok_or(...)?, or supply a default with unwrap_or(...).",
+            bad_example: r#"let balance: i128 = env.storage().persistent().get(&DataKey::Balance(user)).unwrap();"#,
+            good_example: r#"let balance: i128 = env.storage().persistent().get(&DataKey::Balance(user)).ok_or(Error::NotFound)?;"#,
+        },
+        RuleDescriptor {
+            id: "ARK-ARITH-001",
+            title: "Unchecked Arithmetic on 128-bit Financial Value",
+            category: RuleCategory::StorageSafety,
+            default_severity: Severity::Info,
+            description: "Detects unchecked +, -, * (and compound assignments) on i128 or u128 locals in public entrypoints. Overflow traps the invocation with an untyped panic.",
+            remediation: "Use checked_add, checked_sub, or checked_mul and return a #[contracterror] when the result is None.",
+            bad_example: r#"let new_balance: i128 = balance + amount;"#,
+            good_example: r#"let new_balance = balance.checked_add(amount).ok_or(Error::Overflow)?;"#,
+        },
     ]
 }

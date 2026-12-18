@@ -4,17 +4,18 @@
 
 use super::const_eval::{eval_u64_expr, expr_to_compact_string, pat_to_ident_string};
 use super::context::{
-    ParsedFunction, StorageOp, StorageOpKind, SymbolLiteralCall, WasmUpgradeCall,
+    ArithmeticSite, ParsedFunction, SiteRef, StorageOp, StorageOpKind, StorageUnwrapSite,
+    SymbolLiteralCall, WasmUpgradeCall,
 };
 use super::types::syn_type_to_typeref;
 use proc_macro2::Span;
 use sorark_ir::{StorageTier, TypeRef};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Expr, ExprCall, ExprForLoop, ExprLit, ExprLoop, ExprMacro, ExprMethodCall, ExprPath, ExprWhile,
-    FnArg, Lit, Local, Pat, Stmt,
+    BinOp, Expr, ExprBinary, ExprCall, ExprForLoop, ExprLit, ExprLoop, ExprMacro, ExprMethodCall,
+    ExprPath, ExprWhile, FnArg, Lit, Local, Pat, Stmt,
 };
 
 /// Intra-function AST visitor that tracks local variable types, storage operations,
@@ -29,6 +30,13 @@ pub(super) struct FnBodyAnalyzer<'a> {
     has_require_auth: bool,
     wasm_upgrade_calls: Vec<WasmUpgradeCall>,
     called_functions: Vec<String>,
+    /// Next visit-order index handed out to storage ops and external calls.
+    seq: usize,
+    /// Locals bound to `XxxClient::new(...)`; their method calls are external.
+    client_vars: HashSet<String>,
+    external_calls: Vec<SiteRef>,
+    storage_unwraps: Vec<StorageUnwrapSite>,
+    arithmetic_ops: Vec<ArithmeticSite>,
 }
 
 impl<'a> FnBodyAnalyzer<'a> {
@@ -44,6 +52,48 @@ impl<'a> FnBodyAnalyzer<'a> {
             has_require_auth: false,
             wasm_upgrade_calls: Vec::new(),
             called_functions: Vec::new(),
+            seq: 0,
+            client_vars: HashSet::new(),
+            external_calls: Vec::new(),
+            storage_unwraps: Vec::new(),
+            arithmetic_ops: Vec::new(),
+        }
+    }
+
+    /// Returns the next visit-order index.
+    fn next_seq(&mut self) -> usize {
+        let current = self.seq;
+        self.seq += 1;
+        current
+    }
+
+    /// Returns the name of a 128-bit integer local used directly as an operand.
+    fn wide_int_operand(&self, expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Paren(p) => self.wide_int_operand(&p.expr),
+            Expr::Reference(r) => self.wide_int_operand(&r.expr),
+            Expr::Path(ep) if ep.path.segments.len() == 1 => {
+                let name = ep.path.segments[0].ident.to_string();
+                match self.local_var_types.get(&name) {
+                    Some(TypeRef::I128 | TypeRef::U128) => Some(name),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns `true` if the method call invokes another contract.
+    fn is_external_call(&self, node: &ExprMethodCall) -> bool {
+        let name = node.method.to_string();
+        if name == "invoke_contract" || name == "try_invoke_contract" {
+            return true;
+        }
+        match &*node.receiver {
+            Expr::Path(ep) if ep.path.segments.len() == 1 => {
+                self.client_vars.contains(&ep.path.segments[0].ident.to_string())
+            }
+            other => is_client_constructor(other),
         }
     }
 
@@ -85,6 +135,9 @@ impl<'a> FnBodyAnalyzer<'a> {
             has_direct_require_auth: self.has_require_auth,
             wasm_upgrade_calls: self.wasm_upgrade_calls,
             called_functions: self.called_functions,
+            external_calls: self.external_calls,
+            storage_unwraps: self.storage_unwraps,
+            arithmetic_ops: self.arithmetic_ops,
         }
     }
 
@@ -117,6 +170,11 @@ impl<'a> FnBodyAnalyzer<'a> {
                 {
                     self.local_var_types
                         .insert(pat_ident.ident.to_string(), inferred);
+                }
+                if let Some(init) = &local.init
+                    && is_client_constructor(&init.expr)
+                {
+                    self.client_vars.insert(pat_ident.ident.to_string());
                 }
             }
             _ => {}
@@ -161,7 +219,9 @@ impl<'a> FnBodyAnalyzer<'a> {
             None
         };
 
+        let seq = self.next_seq();
         self.storage_ops.push(StorageOp {
+            seq,
             tier,
             kind,
             key_expr,
@@ -274,11 +334,64 @@ impl<'ast> Visit<'ast> for FnBodyAnalyzer<'_> {
         visit::visit_expr_macro(self, node);
     }
 
+    fn visit_expr_binary(&mut self, node: &'ast ExprBinary) {
+        visit::visit_expr_binary(self, node);
+        let operator = match &node.op {
+            BinOp::Add(_) => "+",
+            BinOp::Sub(_) => "-",
+            BinOp::Mul(_) => "*",
+            BinOp::AddAssign(_) => "+=",
+            BinOp::SubAssign(_) => "-=",
+            BinOp::MulAssign(_) => "*=",
+            _ => return,
+        };
+        let operand = self
+            .wide_int_operand(&node.left)
+            .or_else(|| self.wide_int_operand(&node.right));
+        if let Some(operand) = operand {
+            let (line, column, snippet) = self.line_snippet(node.op.span());
+            self.arithmetic_ops.push(ArithmeticSite {
+                line,
+                column,
+                snippet,
+                operator: operator.to_string(),
+                operand,
+            });
+        }
+    }
+
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         // Visit receiver and arguments first so statement execution order is preserved.
         visit::visit_expr_method_call(self, node);
 
         let method_name = node.method.to_string();
+
+        if self.is_external_call(node) {
+            let seq = self.next_seq();
+            let (line, column, snippet) = self.line_snippet(node.method.span());
+            self.external_calls.push(SiteRef {
+                seq,
+                line,
+                column,
+                snippet,
+            });
+        }
+
+        if method_name == "unwrap" || method_name == "expect" {
+            if let Expr::MethodCall(get) = &*node.receiver
+                && get.method == "get"
+                && let Some(tier) = detect_storage_tier_on_receiver(&get.receiver)
+            {
+                let (line, column, snippet) = self.line_snippet(node.method.span());
+                self.storage_unwraps.push(StorageUnwrapSite {
+                    tier,
+                    method: method_name.clone(),
+                    line,
+                    column,
+                    snippet,
+                });
+            }
+        }
 
         if method_name == "require_auth" || method_name == "require_auth_for_args" {
             self.has_require_auth = true;
@@ -326,6 +439,18 @@ impl<'ast> Visit<'ast> for FnBodyAnalyzer<'_> {
             }
         }
     }
+}
+
+/// Returns `true` for `XxxClient::new(...)` constructor expressions.
+fn is_client_constructor(expr: &Expr) -> bool {
+    let Expr::Call(call) = expr else {
+        return false;
+    };
+    let Expr::Path(ExprPath { path, .. }) = &*call.func else {
+        return false;
+    };
+    let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+    segs.len() >= 2 && segs[segs.len() - 1] == "new" && segs[segs.len() - 2].ends_with("Client")
 }
 
 /// Walks chained receiver calls (`env.storage().instance()`) to identify the [`StorageTier`].

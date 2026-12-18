@@ -48,3 +48,37 @@ jobs:
           cargo run -p sorark-cli -- inspect examples/upgrade-v1/target/wasm32-unknown-unknown/release/upgrade_v1.wasm
           cargo run -p sorark-cli -- rules
 
+
+  action-self-test:
+    name: Composite action self-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clean lint through the composite action
+        id: clean
+        uses: ./
+        with:
+          command: lint
+          path: examples/upgrade-v1
+          fail-on-error: 'false'
+
+      - name: Assert clean lint exits 0
+        run: test "${{ steps.clean.outputs.exit-code }}" = "0"
+
+      - name: Failing diff through the composite action (SARIF)
+        id: broken
+        uses: ./
+        with:
+          command: diff
+          old: examples/upgrade-v1
+          new: examples/upgrade-v2-broken
+          format: sarif
+          report-path: ${{ runner.temp }}/sorark-broken.sarif
+          fail-on-error: 'false'
+
+      - name: Assert failing diff exits 1 and writes a SARIF report
+        run: |
+          test "${{ steps.broken.outputs.exit-code }}" = "1"
+          test -s "${{ steps.broken.outputs.report-path }}"

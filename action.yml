@@ -46,40 +46,137 @@ inputs:
     description: "Verify Stellar SEP-41 Token Interface conformance (`true` or `false`)"
     required: false
     default: "false"
+  report-path:
+    description: "File to write the formatted report to. Empty writes to a temporary file."
+    required: false
+    default: ""
+  step-summary:
+    description: "Append a Markdown report to `$GITHUB_STEP_SUMMARY` (`true`, `false`, or `auto`: on when the summary file exists)"
+    required: false
+    default: "auto"
+  fail-on-error:
+    description: "Fail the step when SORARK exits non-zero (`true` or `false`). The `exit-code` output is always set."
+    required: false
+    default: "true"
+  config:
+    description: "Path to a `sorark.toml` configuration file (passed as `--config`)"
+    required: false
+    default: ""
+  rule:
+    description: "Report only this rule ID, e.g. `ARK-XCALL-001` (passed as `--rule`)"
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "Exit code returned by the sorark CLI (0 = clean, 1 = findings at the deny threshold, 2 = usage error)"
+    value: ${{ steps.run.outputs.exit-code }}
+  report-path:
+    description: "Path of the report file written by the run"
+    value: ${{ steps.run.outputs.report-path }}
 
 runs:
   using: "composite"
   steps:
-    - name: Build or install sorark CLI
+    - name: Locate or build sorark CLI
+      id: build
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        if ! command -v sorark &> /dev/null; then
-          cargo install --path "${{ github.action_path }}/crates/sorark-cli" --locked
+        set -euo pipefail
+        if command -v sorark >/dev/null 2>&1; then
+          echo "Using sorark from PATH"
+          exit 0
+        fi
+        for candidate in "$GITHUB_WORKSPACE/target/release/sorark" "$ACTION_PATH/target/release/sorark"; do
+          if [ -x "$candidate" ]; then
+            echo "Using prebuilt $candidate"
+            echo "$(dirname "$candidate")" >> "$GITHUB_PATH"
+            exit 0
+          fi
+        done
+        cargo build --release --locked --manifest-path "$ACTION_PATH/Cargo.toml" -p sorark-cli
+        echo "$ACTION_PATH/target/release" >> "$GITHUB_PATH"
+
+    - name: Run SORARK analysis
+      id: run
+      shell: bash
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_OLD: ${{ inputs.old }}
+        INPUT_NEW: ${{ inputs.new }}
+        INPUT_OLD_REV: ${{ inputs.old-rev }}
+        INPUT_NEW_REV: ${{ inputs.new-rev }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
+        INPUT_DENY_WARNINGS: ${{ inputs.deny-warnings }}
+        INPUT_SEP41: ${{ inputs.sep41 }}
+        INPUT_REPORT_PATH: ${{ inputs.report-path }}
+        INPUT_STEP_SUMMARY: ${{ inputs.step-summary }}
+        INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_RULE: ${{ inputs.rule }}
+      run: |
+        set -uo pipefail
+
+        # Global flags (before the subcommand).
+        GLOBAL=()
+        if [ "$INPUT_DENY_WARNINGS" = "true" ]; then GLOBAL+=("--deny-warnings"); fi
+        if [ -n "$INPUT_CONFIG" ]; then GLOBAL+=("--config" "$INPUT_CONFIG"); fi
+
+        # Builds the subcommand arguments for the given output format into CMD.
+        build_cmd() {
+          local fmt="$1"
+          CMD=()
+          case "$INPUT_COMMAND" in
+            lint)
+              CMD=(lint "$INPUT_PATH" --format "$fmt" --min-severity "$INPUT_MIN_SEVERITY")
+              if [ "$INPUT_SEP41" = "true" ]; then CMD+=("--sep41"); fi
+              ;;
+            diff)
+              CMD=(diff --format "$fmt" --min-severity "$INPUT_MIN_SEVERITY")
+              if [ -n "$INPUT_OLD_REV" ] && [ -n "$INPUT_NEW_REV" ]; then
+                CMD+=(--old-rev "$INPUT_OLD_REV" --new-rev "$INPUT_NEW_REV" --path "$INPUT_PATH")
+              else
+                CMD+=(--old "$INPUT_OLD" --new "$INPUT_NEW")
+              fi
+              ;;
+            *)
+              echo "Unsupported command: $INPUT_COMMAND" >&2
+              return 2
+              ;;
+          esac
+          if [ -n "$INPUT_RULE" ]; then CMD+=("--rule" "$INPUT_RULE"); fi
+        }
+
+        build_cmd "$INPUT_FORMAT" || { echo "exit-code=2" >> "$GITHUB_OUTPUT"; exit 2; }
+
+        REPORT="$INPUT_REPORT_PATH"
+        if [ -z "$REPORT" ]; then REPORT="$RUNNER_TEMP/sorark-report.txt"; fi
+        mkdir -p "$(dirname "$REPORT")"
+        STDERR_FILE="$RUNNER_TEMP/sorark-stderr.txt"
+
+        sorark "${GLOBAL[@]}" "${CMD[@]}" > "$REPORT" 2> "$STDERR_FILE"
+        code=$?
+
+        cat "$REPORT"
+        cat "$STDERR_FILE" >&2
+
+        if [ "$INPUT_STEP_SUMMARY" = "true" ] || { [ "$INPUT_STEP_SUMMARY" = "auto" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; }; then
+          build_cmd "markdown"
+          {
+            echo "### SORARK ($INPUT_COMMAND)"
+            echo
+            sorark "${CMD[@]}" 2>/dev/null || echo "Markdown report unavailable."
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
         fi
 
-    - name: Run SORARK Analysis
-      shell: bash
-      run: |
-        GLOBAL_ARGS=()
-        if [ "${{ inputs.deny-warnings }}" = "true" ]; then
-          GLOBAL_ARGS+=("--deny-warnings")
-        fi
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "report-path=$REPORT" >> "$GITHUB_OUTPUT"
 
-        if [ "${{ inputs.command }}" = "lint" ]; then
-          CMD_ARGS=("lint" "${{ inputs.path }}" "--format" "${{ inputs.format }}" "--min-severity" "${{ inputs.min-severity }}")
-          if [ "${{ inputs.sep41 }}" = "true" ]; then
-            CMD_ARGS+=("--sep41")
-          fi
-          sorark "${GLOBAL_ARGS[@]}" "${CMD_ARGS[@]}"
-        elif [ "${{ inputs.command }}" = "diff" ]; then
-          CMD_ARGS=("diff" "--format" "${{ inputs.format }}" "--min-severity" "${{ inputs.min-severity }}")
-          if [ -n "${{ inputs.old-rev }}" ] && [ -n "${{ inputs.new-rev }}" ]; then
-            CMD_ARGS+=("--old-rev" "${{ inputs.old-rev }}" "--new-rev" "${{ inputs.new-rev }}" "--path" "${{ inputs.path }}")
-          else
-            CMD_ARGS+=("--old" "${{ inputs.old }}" "--new" "${{ inputs.new }}")
-          fi
-          sorark "${GLOBAL_ARGS[@]}" "${CMD_ARGS[@]}"
-        else
-          echo "Unsupported command: ${{ inputs.command }}" >&2
-          exit 2
+        if [ "$INPUT_FAIL_ON_ERROR" = "true" ] && [ "$code" -ne 0 ]; then
+          exit "$code"
         fi
+        exit 0

@@ -23,6 +23,9 @@ pub use rules::{
     MissingUpgradeMechanismRule, RedundantHasBeforeGetRule, UnboundedInstanceStorageRule,
     UnprotectedWasmUpgradeRule, default_ast_rules,
 };
+pub use rules::{
+    StateMutationAfterExternalCallRule, StorageGetUnwrapRule, UncheckedFinancialArithmeticRule,
+};
 pub use scanner::{AstScanReport, run_rules_on_context, scan_rust_path};
 
 #[cfg(test)]

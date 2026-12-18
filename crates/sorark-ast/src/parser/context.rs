@@ -39,9 +39,44 @@ impl StorageOpKind {
     }
 }
 
+/// A recorded source site with its position in visit order.
+#[derive(Debug, Clone)]
+pub struct SiteRef {
+    /// Monotonic visit-order index. Larger values occur later in the function body.
+    pub seq: usize,
+    pub line: usize,
+    pub column: usize,
+    pub snippet: String,
+}
+
+/// `.unwrap()` or `.expect(...)` chained directly on `env.storage().<tier>().get(...)`.
+#[derive(Debug, Clone)]
+pub struct StorageUnwrapSite {
+    pub tier: StorageTier,
+    /// `"unwrap"` or `"expect"`.
+    pub method: String,
+    pub line: usize,
+    pub column: usize,
+    pub snippet: String,
+}
+
+/// Binary `+`, `-`, `*` (or compound assignment) whose operand is a 128-bit integer local.
+#[derive(Debug, Clone)]
+pub struct ArithmeticSite {
+    pub line: usize,
+    pub column: usize,
+    pub snippet: String,
+    /// Operator text, e.g. `"+"` or `"+="`.
+    pub operator: String,
+    /// Name of the 128-bit operand local.
+    pub operand: String,
+}
+
 /// Recorded storage operation inside a contract function or helper.
 #[derive(Debug, Clone)]
 pub struct StorageOp {
+    /// Visit-order index, comparable with [`SiteRef::seq`].
+    pub seq: usize,
     pub tier: StorageTier,
     pub kind: StorageOpKind,
     pub key_expr: Option<String>,
@@ -92,6 +127,10 @@ pub struct ParsedFunction {
     pub has_direct_require_auth: bool,
     pub wasm_upgrade_calls: Vec<WasmUpgradeCall>,
     pub called_functions: Vec<String>,
+    /// `env.invoke_contract`, `try_invoke_contract`, or a method on a `*Client` local.
+    pub external_calls: Vec<SiteRef>,
+    pub storage_unwraps: Vec<StorageUnwrapSite>,
+    pub arithmetic_ops: Vec<ArithmeticSite>,
 }
 
 /// Complete Pass-1 AST analysis context across a Soroban crate/module.
