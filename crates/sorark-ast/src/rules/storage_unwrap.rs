@@ -27,11 +27,7 @@ impl AstRule for StorageGetUnwrapRule {
 
     fn check(&self, ctx: &AstAnalysisContext, _config: &SorarkConfig) -> Vec<Diagnostic> {
         let mut out = Vec::new();
-        for func in ctx
-            .functions
-            .iter()
-            .filter(|f| f.is_contract_entrypoint && f.is_pub)
-        {
+        for func in ctx.functions.iter().filter(|f| f.is_contract_entrypoint()) {
             for site in &func.storage_unwraps {
                 if ctx.is_suppressed(&func.file, site.line, self.id()) {
                     continue;

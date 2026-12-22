@@ -36,7 +36,7 @@ impl AstRule for MissingPrivilegedEventRule {
     fn check(&self, ctx: &AstAnalysisContext, _config: &SorarkConfig) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         for func in &ctx.functions {
-            if !func.is_contract_entrypoint || !func.is_pub {
+            if !func.is_contract_entrypoint() {
                 continue;
             }
             if !PRIVILEGED_NAMES.iter().any(|p| func.name.contains(p)) {

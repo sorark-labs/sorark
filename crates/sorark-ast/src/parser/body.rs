@@ -147,8 +147,7 @@ impl<'a> FnBodyAnalyzer<'a> {
     pub(super) fn into_parsed_function(
         self,
         name: String,
-        is_contract_entrypoint: bool,
-        is_pub: bool,
+        kind: super::context::FunctionKind,
         file: &str,
         line: usize,
         column: usize,
@@ -156,8 +155,7 @@ impl<'a> FnBodyAnalyzer<'a> {
         ParsedFunction {
             name,
             qualified_name: None,
-            is_contract_entrypoint,
-            is_pub,
+            kind,
             file: file.to_string(),
             line,
             column,

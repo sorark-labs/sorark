@@ -28,7 +28,7 @@ impl AstRule for MissingExtendTtlRule {
     fn check(&self, ctx: &AstAnalysisContext, _config: &SorarkConfig) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         for func in &ctx.functions {
-            if !func.is_contract_entrypoint {
+            if !func.is_contract_entrypoint() {
                 continue;
             }
             for op in &func.storage_ops {

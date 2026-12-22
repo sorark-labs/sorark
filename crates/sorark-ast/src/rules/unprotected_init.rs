@@ -31,7 +31,7 @@ impl AstRule for UnprotectedInitializeRule {
             if !is_initialize_function(&func.name) {
                 continue;
             }
-            if !func.is_contract_entrypoint {
+            if !func.is_contract_entrypoint() {
                 continue;
             }
             if ctx.is_suppressed(&func.file, func.line, self.id()) {

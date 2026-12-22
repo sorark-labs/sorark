@@ -16,7 +16,7 @@ mod suppression;
 mod types;
 
 pub use context::{
-    AstAnalysisContext, ParsedFunction, StorageOp, StorageOpKind, SymbolLiteralCall,
+    AstAnalysisContext, FunctionKind, ParsedFunction, StorageOp, StorageOpKind, SymbolLiteralCall,
     WasmUpgradeCall,
 };
 pub use suppression::parse_inline_suppressions;

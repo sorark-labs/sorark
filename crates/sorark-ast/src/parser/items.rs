@@ -230,8 +230,7 @@ pub fn parse_impl_block(
                 file_label,
                 source_lines,
                 method,
-                is_entrypoint,
-                is_pub,
+                super::context::FunctionKind::from_flags(is_entrypoint, is_pub),
                 constants,
             );
             if is_entrypoint {
@@ -302,8 +301,7 @@ fn analyze_impl_fn(
     file_label: &str,
     source_lines: &[&str],
     method: &ImplItemFn,
-    is_contract_entrypoint: bool,
-    is_pub: bool,
+    kind: super::context::FunctionKind,
     constants: &HashMap<String, u64>,
 ) -> ParsedFunction {
     let mut visitor = FnBodyAnalyzer::new(source_lines, constants);
@@ -312,8 +310,7 @@ fn analyze_impl_fn(
     let span = method.sig.ident.span().start();
     visitor.into_parsed_function(
         method.sig.ident.to_string(),
-        is_contract_entrypoint,
-        is_pub,
+        kind,
         file_label,
         span.line,
         span.column + 1,
@@ -334,8 +331,7 @@ pub fn analyze_free_fn(
     let is_pub = matches!(func.vis, Visibility::Public(_));
     visitor.into_parsed_function(
         func.sig.ident.to_string(),
-        false,
-        is_pub,
+        super::context::FunctionKind::from_flags(false, is_pub),
         file_label,
         span.line,
         span.column + 1,

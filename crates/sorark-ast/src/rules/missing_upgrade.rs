@@ -29,7 +29,7 @@ impl AstRule for MissingUpgradeMechanismRule {
         let entrypoint_count = ctx
             .functions
             .iter()
-            .filter(|f| f.is_contract_entrypoint)
+            .filter(|f| f.is_contract_entrypoint())
             .count();
         let has_state_writes = ctx
             .functions
@@ -43,7 +43,7 @@ impl AstRule for MissingUpgradeMechanismRule {
         if entrypoint_count > 0
             && has_state_writes
             && !has_upgrade_call
-            && let Some(first_ep) = ctx.functions.iter().find(|f| f.is_contract_entrypoint)
+            && let Some(first_ep) = ctx.functions.iter().find(|f| f.is_contract_entrypoint())
             && !ctx.is_suppressed(&first_ep.file, first_ep.line, self.id())
         {
             return vec![

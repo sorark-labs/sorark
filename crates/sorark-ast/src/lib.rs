@@ -13,7 +13,7 @@ pub mod scanner;
 
 pub use error::AstEngineError;
 pub use parser::{
-    AstAnalysisContext, ParsedFunction, StorageOp, StorageOpKind, SymbolLiteralCall,
+    AstAnalysisContext, FunctionKind, ParsedFunction, StorageOp, StorageOpKind, SymbolLiteralCall,
     WasmUpgradeCall, parse_inline_suppressions, parse_rust_source_into_context,
     parse_single_source, syn_type_to_typeref,
 };

@@ -12,6 +12,14 @@ use wasmparser::{
     ImportSectionReader, MemorySectionReader, Operator, Parser, Payload,
 };
 
+/// Substrings in WASM data/custom sections indicating unstripped Rust panic/debug paths.
+const PANIC_STRING_MARKERS: &[&str] = &[
+    "core::panicking",
+    "called Option::unwrap()",
+    ".cargo/registry",
+    "src/",
+];
+
 /// Walks all WebAssembly sections in `bytes`, populating `metrics` and returning
 /// every [`ScSpecEntry`] decoded from the `contractspecv0` custom section.
 pub(crate) fn parse_wasm_sections(
@@ -31,24 +39,10 @@ pub(crate) fn parse_wasm_sections(
             Payload::ImportSection(reader) => record_imports(path_label, reader, metrics)?,
             Payload::ExportSection(reader) => record_exports(path_label, reader, metrics)?,
             Payload::MemorySection(reader) => record_memory(path_label, reader, metrics)?,
-            Payload::CodeSectionEntry(body) => record_code_body(path_label, body, metrics)?,
+            Payload::CodeSectionEntry(body) => record_code_body(path_label, &body, metrics)?,
             Payload::DataSection(reader) => record_data_section(path_label, reader, metrics)?,
             Payload::CustomSection(section) => {
-                for marker in [
-                    "core::panicking",
-                    "called Option::unwrap()",
-                    ".cargo/registry",
-                    "src/",
-                ] {
-                    if section
-                        .data()
-                        .windows(marker.len())
-                        .any(|w| w == marker.as_bytes())
-                        && !metrics.panic_string_matches.iter().any(|m| m == marker)
-                    {
-                        metrics.panic_string_matches.push(marker.to_string());
-                    }
-                }
+                scan_panic_string_markers(section.data(), metrics);
                 decode_custom_section(path_label, &section, metrics, &mut spec_entries)?;
             }
             _ => {}
@@ -68,23 +62,20 @@ fn record_data_section(
             path: path_label.to_string(),
             message: err.to_string(),
         })?;
-        for marker in [
-            "core::panicking",
-            "called Option::unwrap()",
-            ".cargo/registry",
-            "src/",
-        ] {
-            if segment
-                .data
-                .windows(marker.len())
-                .any(|w| w == marker.as_bytes())
-                && !metrics.panic_string_matches.iter().any(|m| m == marker)
-            {
-                metrics.panic_string_matches.push(marker.to_string());
-            }
-        }
+        scan_panic_string_markers(segment.data, metrics);
     }
     Ok(())
+}
+
+/// Scans raw section bytes for unstripped Rust panic/debug path markers.
+fn scan_panic_string_markers(bytes: &[u8], metrics: &mut WasmMetrics) {
+    for marker in PANIC_STRING_MARKERS {
+        if bytes.windows(marker.len()).any(|w| w == marker.as_bytes())
+            && !metrics.panic_string_matches.iter().any(|m| m == marker)
+        {
+            metrics.panic_string_matches.push((*marker).to_string());
+        }
+    }
 }
 
 /// Counts host imports declared in the WebAssembly Import section and records their names.
@@ -181,7 +172,7 @@ fn record_memory_type(metrics: &mut WasmMetrics, memory: wasmparser::MemoryType)
 /// Scans a WebAssembly function body for IEEE-754 floating-point (`f32`/`f64`) operators.
 fn record_code_body(
     path_label: &str,
-    body: FunctionBody<'_>,
+    body: &FunctionBody<'_>,
     metrics: &mut WasmMetrics,
 ) -> Result<(), WasmEngineError> {
     let mut reader = body
