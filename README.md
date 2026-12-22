@@ -120,7 +120,7 @@ cargo install sorark-cli
 sorark --version
 ```
 
-*(Or build the latest `main` branch directly from GitHub: `cargo install --git https://github.com/sorark-labs/sorark sorark-cli`)*
+*(Or build the latest stable `main` branch directly from GitHub: `cargo install --git https://github.com/sorark-labs/sorark --branch main sorark-cli`. Active contributor work is integrated on `develop` before each release.)*
 
 ### Pre-Commit Hook
 

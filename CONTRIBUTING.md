@@ -78,9 +78,13 @@ cargo test --workspace
 
 ---
 
-## 4. Pull Request Workflow
+## 4. Pull Request Workflow & Branching Model
+
+* **`develop` (default branch):** Active development and Wave integration branch. **All contributor Pull Requests must target `develop`.**
+* **`main` (stable branch):** Reserved strictly for maintainer-reviewed releases matching the latest version published on [`crates.io`](https://crates.io/crates/sorark-cli).
 
 1. Check open issues or [`ROADMAP.md`](./ROADMAP.md) and comment on the issue you are working on.
-2. Reference the issue number (`Closes #<id>`) in your Pull Request description.
-3. Ensure every new feature or rule includes unit tests and updates `sorark rules` catalog metadata if applicable.
-4. Keep PRs focused on a single feature or bug fix for straightforward review.
+2. Branch off `develop` and open your Pull Request against **`develop`**.
+3. Reference the issue number (`Closes #<id>`) in your Pull Request description.
+4. Ensure every new feature or rule includes unit tests and updates `sorark rules` catalog metadata if applicable.
+5. Keep PRs focused on a single feature or bug fix for straightforward review.
