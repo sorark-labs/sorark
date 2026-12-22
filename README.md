@@ -88,13 +88,14 @@ sorark/
 │   │   └── src/
 │   │       ├── cli.rs              # Clap CLI definition (lint, diff, inspect, rules, init)
 │   │       ├── commands.rs         # Subcommand execution handlers & exit-code logic
+│   │       ├── git_rev.rs          # Git-revision `.rs` tree loader (`--old-rev` / `--new-rev`)
 │   │       ├── rpc.rs              # On-chain Soroban RPC client (`diff --old-contract --network`)
-│   │       └── format/             # Formatters (text, json, sarif, markdown, github, gitlab, inspect)
+│   │       └── format/             # `DiagnosticFormatter` strategies (text, json, sarif, markdown, github, gitlab, inspect)
 │   └── sorark-lsp/                 # Language Server (`sorark-lsp`) over stdio for editors
 │       └── src/
 │           ├── main.rs             # Content-Length framed JSON-RPC stdio server loop
-│           ├── backend.rs          # initialize / didOpen / didChange / didSave dispatch
-│           └── convert.rs          # sorark_ir::Diagnostic -> LSP diagnostic conversion + tests
+│           ├── backend.rs          # initialize / didOpen / didChange / didSave / codeAction / hover dispatch
+│           └── convert.rs          # sorark_ir::Diagnostic, QuickFix & RuleDescriptor -> LSP conversions
 ├── editors/vscode/                 # VS Code extension (lint-on-save, inspect webview, schema)
 ├── schemas/sorark.toml.json        # JSON Schema for `sorark.toml` autocomplete & validation
 └── examples/                       # Real #![no_std] Soroban smart contracts (soroban-sdk v22)
