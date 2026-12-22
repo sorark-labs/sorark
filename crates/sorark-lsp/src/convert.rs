@@ -1,7 +1,9 @@
 //! Pure conversion of `sorark_ir::Diagnostic` values into LSP wire-format diagnostics.
 
 use serde::Serialize;
-use sorark_ir::{Diagnostic, Severity, SourceSpan};
+use serde_json::{Value, json};
+use sorark_ir::{Diagnostic, QuickFix, RuleDescriptor, Severity, SourceSpan};
+use std::fmt::Write as _;
 
 /// LSP diagnostic severity codes (`textDocument/publishDiagnostics`).
 pub mod lsp_severity {
@@ -96,12 +98,48 @@ fn severity_to_lsp(severity: Severity) -> u32 {
 fn format_message(diag: &Diagnostic) -> String {
     let mut message = format!("{}: {}", diag.title, diag.message);
     if !diag.help.is_empty() {
-        message.push_str(&format!(" Help: {}", diag.help));
+        let _ = write!(message, " Help: {}", diag.help);
     }
     if let Some(item) = &diag.contract_item {
-        message.push_str(&format!(" (contract item: {item})"));
+        let _ = write!(message, " (contract item: {item})");
     }
     message
+}
+
+/// Converts a [`QuickFix`] into an LSP `CodeAction` (`kind: "quickfix"`) targeting `uri`.
+#[must_use]
+pub fn quick_fix_to_code_action(uri: &str, fix: &QuickFix) -> Value {
+    let line = fix.insert_before_line.saturating_sub(1);
+    json!({
+        "title": fix.title,
+        "kind": "quickfix",
+        "edit": {
+            "changes": {
+                uri: [{
+                    "range": {
+                        "start": { "line": line, "character": 0 },
+                        "end": { "line": line, "character": 0 }
+                    },
+                    "newText": fix.new_text
+                }]
+            }
+        }
+    })
+}
+
+/// Formats a [`RuleDescriptor`] into an LSP `Hover` payload with Markdown documentation.
+#[must_use]
+pub fn rule_descriptor_to_hover(rule: &RuleDescriptor) -> Value {
+    let markdown = format!(
+        "### `{}` — {}\n\n{}\n\n**Remediation:** {}",
+        rule.id, rule.title, rule.description, rule.remediation
+    );
+    json!({
+        "contents": {
+            "kind": "markdown",
+            "value": markdown
+        }
+    })
 }
 
 #[cfg(test)]

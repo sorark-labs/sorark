@@ -3,6 +3,15 @@
 use crate::metrics::WasmMetrics;
 use sorark_ir::{Confidence, Diagnostic, RuleCategory, Severity, SorarkConfig, SourceSpan};
 
+/// Rule IDs emitted by the compiled-WASM resource budget engine.
+pub const WASM_RULE_IDS: &[&str] = &[
+    "ARK-WASM-001",
+    "ARK-WASM-002",
+    "ARK-WASM-003",
+    "ARK-WASM-004",
+    "ARK-WASM-005",
+];
+
 /// Evaluates `ARK-WASM-001` diagnostics for a compiled `.wasm` binary:
 /// 1. Binary byte size vs. Stellar ledger entry limits (`wasm_max_bytes` / `wasm_warn_bytes`).
 /// 2. Presence of SEP-0048 `contractspecv0` and `contractenvmetav0` sections.

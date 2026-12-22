@@ -5,6 +5,7 @@ use crate::format::{
     OutputFormat, render_diagnostics, render_rule_catalog, render_rule_explanation,
     render_wasm_inspection,
 };
+use crate::git_rev::load_contract_module_from_git_rev;
 use crate::rpc;
 use anyhow::{Context, Result, bail};
 use sorark_ast::{AstEngineError, scan_rust_path};
@@ -12,13 +13,37 @@ use sorark_diff::compare_contract_modules;
 use sorark_ir::{
     ContractModule, Diagnostic, RuleCategory, Severity, SorarkConfig, builtin_rule_catalog,
     check_sep40_conformance, check_sep41_conformance, check_sep050_conformance,
-    find_rule_descriptor,
+    find_rule_descriptor, render_suggested_patches,
 };
 use sorark_wasm::{inspect_wasm_bytes, inspect_wasm_file};
-use std::fmt::Write as _;
 use std::io::IsTerminal as _;
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
+
+/// Stellar SEP interface conformance suites enabled on a `sorark lint` invocation.
+#[derive(Debug, Clone, Copy, Default)]
+struct SepChecks {
+    sep40: bool,
+    sep41: bool,
+    sep050: bool,
+}
+
+impl SepChecks {
+    /// Runs every enabled SEP conformance checker against `module`.
+    fn run(self, module: &ContractModule, config: &SorarkConfig) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        if self.sep41 {
+            out.extend(check_sep41_conformance(module, config));
+        }
+        if self.sep40 {
+            out.extend(check_sep40_conformance(module, config));
+        }
+        if self.sep050 {
+            out.extend(check_sep050_conformance(module, config));
+        }
+        out
+    }
+}
 
 /// Options passed to `sorark lint`.
 struct LintOptions<'a> {
@@ -26,9 +51,7 @@ struct LintOptions<'a> {
     format: OutputFormat,
     rule_filter: Option<&'a str>,
     min_severity: Option<Severity>,
-    verify_sep41: bool,
-    verify_sep40: bool,
-    verify_sep050: bool,
+    sep_checks: SepChecks,
     suggest_patch: bool,
     extra_excludes: &'a [String],
     output: Option<&'a Path>,
@@ -92,9 +115,11 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
                 format,
                 rule_filter: rule.as_deref(),
                 min_severity,
-                verify_sep41: sep41,
-                verify_sep40: sep40,
-                verify_sep050: sep050,
+                sep_checks: SepChecks {
+                    sep40,
+                    sep41,
+                    sep050,
+                },
                 suggest_patch,
                 extra_excludes: &exclude,
                 color: use_color(cli.no_color, output.as_deref()),
@@ -180,15 +205,7 @@ fn run_lint(
         }
     };
 
-    if opts.verify_sep41 {
-        diagnostics.extend(check_sep41_conformance(&module, &effective_config));
-    }
-    if opts.verify_sep40 {
-        diagnostics.extend(check_sep40_conformance(&module, &effective_config));
-    }
-    if opts.verify_sep050 {
-        diagnostics.extend(check_sep050_conformance(&module, &effective_config));
-    }
+    diagnostics.extend(opts.sep_checks.run(&module, &effective_config));
 
     if let Some(filter) = opts.rule_filter {
         diagnostics.retain(|d| d.rule_id.eq_ignore_ascii_case(filter));
@@ -200,7 +217,7 @@ fn run_lint(
     let mut rendered = render_diagnostics(&diagnostics, opts.format, opts.color)?;
 
     if opts.suggest_patch {
-        let patch = generate_suggested_patches(&diagnostics);
+        let patch = render_suggested_patches(&diagnostics);
         if !patch.is_empty() {
             rendered.push('\n');
             rendered.push_str(&patch);
@@ -291,115 +308,6 @@ fn run_diff(
         &diff_report.diagnostics,
         fail_on_severity,
     ))
-}
-
-/// Extracts `.rs` files from a Git revision (`git ls-tree` + `git show`) into a temporary workspace
-/// and parses them into a [`ContractModule`].
-fn load_contract_module_from_git_rev(
-    repo_path: &Path,
-    rev: &str,
-    config: &SorarkConfig,
-) -> Result<ContractModule> {
-    let ls_out = Command::new("git")
-        .current_dir(repo_path)
-        .args(["ls-tree", "-r", "--name-only", rev])
-        .output()
-        .context("Failed to invoke `git ls-tree`")?;
-
-    if !ls_out.status.success() {
-        bail!(
-            "`git ls-tree -r --name-only {rev}` failed: {}",
-            String::from_utf8_lossy(&ls_out.stderr).trim()
-        );
-    }
-
-    let tmp_dir = tempfile::tempdir().context("Failed to create temporary git extraction dir")?;
-    let listing = String::from_utf8_lossy(&ls_out.stdout);
-    let mut extracted_count = 0usize;
-
-    for rel_file in listing.lines().filter(|l| l.ends_with(".rs")) {
-        let spec = format!("{rev}:{rel_file}");
-        let show_out = Command::new("git")
-            .current_dir(repo_path)
-            .args(["show", &spec])
-            .output()
-            .with_context(|| format!("Failed to invoke `git show {spec}`"))?;
-
-        if !show_out.status.success() {
-            bail!(
-                "`git show {spec}` failed: {}",
-                String::from_utf8_lossy(&show_out.stderr).trim()
-            );
-        }
-
-        let dest = tmp_dir.path().join(rel_file);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&dest, &show_out.stdout)?;
-        extracted_count += 1;
-    }
-
-    if extracted_count == 0 {
-        bail!("Git revision `{rev}` contains no `.rs` source files");
-    }
-
-    let mut report = scan_rust_path(tmp_dir.path(), config)?;
-    report.context.module.name = rev.to_string();
-    Ok(report.context.module)
-}
-
-/// Generates unified diff auto-remediation suggestions for supported rule findings.
-///
-/// Currently covers:
-/// - `ARK-STOR-002`: missing `extend_ttl` — inserts the appropriate `extend_ttl` call.
-/// - `ARK-UPG-001`: unprotected `update_current_contract_wasm` — prepends an `admin.require_auth()` guard scaffold.
-fn generate_suggested_patches(diagnostics: &[Diagnostic]) -> String {
-    let mut out = String::new();
-    for d in diagnostics {
-        match d.rule_id.as_str() {
-            "ARK-STOR-002" => {
-                let Some(span) = &d.span else { continue };
-                let snippet = span.snippet.as_deref().unwrap_or("");
-                let suggested_call = if snippet.contains(".instance()") {
-                    "env.storage().instance().extend_ttl(17_280, 518_400);".to_string()
-                } else {
-                    let key_arg = extract_first_arg_from_set_snippet(snippet).unwrap_or("&key");
-                    format!("env.storage().persistent().extend_ttl({key_arg}, 17_280, 518_400);")
-                };
-                let _ = writeln!(out, "--- a/{}", span.file);
-                let _ = writeln!(out, "+++ b/{}", span.file);
-                let _ = writeln!(out, "@@ -{},1 +{},2 @@", span.line, span.line);
-                let _ = writeln!(out, " {snippet}");
-                let _ = writeln!(out, "+{suggested_call}");
-            }
-            "ARK-UPG-001" => {
-                let Some(span) = &d.span else { continue };
-                let snippet = span.snippet.as_deref().unwrap_or("");
-                // Scaffold: load admin from storage and require_auth before the upgrade call.
-                let guard = "\
-let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();\n\
-+admin.require_auth();";
-                let _ = writeln!(out, "--- a/{}", span.file);
-                let _ = writeln!(out, "+++ b/{}", span.file);
-                let _ = writeln!(out, "@@ -{},1 +{},3 @@", span.line, span.line);
-                let _ = writeln!(out, "+{guard}");
-                let _ = writeln!(out, " {snippet}");
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// Extracts the first argument (`&key`) from a `.set(&key, &val)` or `.update(&key, ...)` source line snippet.
-fn extract_first_arg_from_set_snippet(snippet: &str) -> Option<&str> {
-    let marker_pos = snippet.find(".set(").or_else(|| snippet.find(".update("))?;
-    let after_open = &snippet[marker_pos..];
-    let open_paren = after_open.find('(')?;
-    let args_slice = &after_open[open_paren + 1..];
-    let comma = args_slice.find(',')?;
-    Some(args_slice[..comma].trim())
 }
 
 /// Executes `sorark inspect` on a compiled `.wasm` binary.
@@ -503,7 +411,11 @@ fn load_config(explicit_path: Option<&Path>) -> Result<SorarkConfig> {
 
 /// Returns `true` if `path` points to a `.wasm` file on disk.
 fn is_wasm_path(path: &Path) -> bool {
-    path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("wasm")
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"))
 }
 
 /// Loads a [`ContractModule`] from either a compiled `.wasm` binary or a Rust source path.

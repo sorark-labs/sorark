@@ -6,6 +6,7 @@
 
 use crate::diagnostic::Diagnostic;
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 
 /// A single-file text edit that resolves or suppresses a diagnostic.
 ///
@@ -62,6 +63,45 @@ pub fn extend_ttl_quick_fix(diag: &Diagnostic) -> Option<QuickFix> {
     })
 }
 
+/// Returns a `require_auth()` guard scaffold quick fix for an `ARK-UPG-001` diagnostic,
+/// or `None` if the diagnostic has no usable span or is not for `ARK-UPG-001`.
+#[must_use]
+pub fn require_auth_upgrade_quick_fix(diag: &Diagnostic) -> Option<QuickFix> {
+    if diag.rule_id != "ARK-UPG-001" {
+        return None;
+    }
+    let span = diag.span.as_ref()?;
+    let indent = span
+        .snippet
+        .as_deref()
+        .map(leading_spaces)
+        .unwrap_or_default();
+
+    Some(QuickFix {
+        title: format!(
+            "Insert `admin.require_auth()` guard before upgrade on line {}",
+            span.line
+        ),
+        file: span.file.clone(),
+        insert_before_line: span.line,
+        new_text: format!(
+            "{indent}let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();\n\
+             {indent}admin.require_auth();\n"
+        ),
+        rule_id: diag.rule_id.clone(),
+    })
+}
+
+/// Returns the primary code-remediation quick fix for `diag` (excluding `sorark-ignore`), if any.
+#[must_use]
+pub fn remediation_quick_fix(diag: &Diagnostic) -> Option<QuickFix> {
+    match diag.rule_id.as_str() {
+        "ARK-STOR-002" => extend_ttl_quick_fix(diag),
+        "ARK-UPG-001" => require_auth_upgrade_quick_fix(diag),
+        _ => None,
+    }
+}
+
 /// Returns a `sorark-ignore` quick fix for any diagnostic, or `None` if the
 /// diagnostic has no usable span.
 ///
@@ -91,18 +131,54 @@ pub fn sorark_ignore_quick_fix(diag: &Diagnostic) -> Option<QuickFix> {
 
 /// Returns all quick fixes available for `diag`.
 ///
-/// For `ARK-STOR-002` this is two fixes: extend_ttl and sorark-ignore.
-/// For all other rules this is one fix: sorark-ignore (when a span is present).
+/// For rules with a code remediation (`ARK-STOR-002`, `ARK-UPG-001`), returns both the
+/// remediation fix and a `sorark-ignore` suppression fix. For all other rules with a span,
+/// returns the `sorark-ignore` fix.
 #[must_use]
 pub fn quick_fixes_for(diag: &Diagnostic) -> Vec<QuickFix> {
     let mut fixes = Vec::new();
-    if let Some(fix) = extend_ttl_quick_fix(diag) {
+    if let Some(fix) = remediation_quick_fix(diag) {
         fixes.push(fix);
     }
     if let Some(fix) = sorark_ignore_quick_fix(diag) {
         fixes.push(fix);
     }
     fixes
+}
+
+/// Renders unified diff patches for every diagnostic that has an automatic code remediation.
+///
+/// Shared by `sorark lint --suggest-patch` so CLI patch suggestions and LSP quick fixes
+/// always stay in sync.
+#[must_use]
+pub fn render_suggested_patches(diagnostics: &[Diagnostic]) -> String {
+    let mut out = String::new();
+    for diag in diagnostics {
+        let Some(fix) = remediation_quick_fix(diag) else {
+            continue;
+        };
+        let Some(span) = &diag.span else {
+            continue;
+        };
+        let snippet = span.snippet.as_deref().unwrap_or("");
+        let added_lines: Vec<&str> = fix.new_text.lines().map(str::trim_start).collect();
+        let new_count = 1 + added_lines.len();
+        let _ = writeln!(out, "--- a/{}", fix.file);
+        let _ = writeln!(out, "+++ b/{}", fix.file);
+        let _ = writeln!(out, "@@ -{},1 +{},{} @@", span.line, span.line, new_count);
+        if fix.insert_before_line <= span.line {
+            for line in added_lines {
+                let _ = writeln!(out, "+{line}");
+            }
+            let _ = writeln!(out, " {snippet}");
+        } else {
+            let _ = writeln!(out, " {snippet}");
+            for line in added_lines {
+                let _ = writeln!(out, "+{line}");
+            }
+        }
+    }
+    out
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@
 mod cli;
 mod commands;
 mod format;
+mod git_rev;
 mod rpc;
 
 use clap::Parser;

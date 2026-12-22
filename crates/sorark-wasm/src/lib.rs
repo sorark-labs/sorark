@@ -11,6 +11,7 @@ pub mod fixture;
 pub mod metrics;
 pub mod sections;
 
+pub use budget::WASM_RULE_IDS;
 pub use convert::xdr_typedef_to_typeref;
 pub use error::WasmEngineError;
 pub use fixture::encode_soroban_wasm_with_specs;
@@ -323,7 +324,7 @@ mod tests {
         let mut import_body: Vec<u8> = Vec::new();
         import_body.push(n as u8);
         for i in 0..n {
-            let name = format!("f{}", i);
+            let name = format!("f{i}");
             let name_bytes = name.as_bytes();
             import_body.push(0x03); // "env" length
             import_body.extend_from_slice(b"env");

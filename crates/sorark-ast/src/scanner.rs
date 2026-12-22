@@ -150,7 +150,12 @@ fn parse_files_into_context(
 
 /// Returns `true` if a directory walk entry is a `.rs` file.
 fn is_rust_source_file(entry: &walkdir::DirEntry) -> bool {
-    entry.file_type().is_file() && entry.path().extension().and_then(|s| s.to_str()) == Some("rs")
+    entry.file_type().is_file()
+        && entry
+            .path()
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
 }
 
 /// Returns `true` if `path` matches any configured directory/file name exclusion pattern.

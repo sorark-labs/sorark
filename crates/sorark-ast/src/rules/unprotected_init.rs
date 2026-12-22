@@ -96,7 +96,7 @@ fn has_storage_read_check(func: &ParsedFunction) -> bool {
 
 /// Extracts a simple function signature for display purposes.
 fn extract_function_signature(name: &str) -> String {
-    format!("pub fn {}(...)", name)
+    format!("pub fn {name}(...)")
 }
 
 impl AstAnalysisContext {

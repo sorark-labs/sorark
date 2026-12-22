@@ -14,6 +14,10 @@
 //! - [`CustomAccountCheckAuthRule`] (`ARK-AUTH-003`)
 //! - [`WeakLedgerRandomnessRule`] (`ARK-CRYPTO-001`)
 //! - [`MissingPrivilegedEventRule`] (`ARK-EVT-001`)
+//! - [`StateMutationAfterExternalCallRule`] (`ARK-XCALL-001`)
+//! - [`StorageGetUnwrapRule`] (`ARK-PANIC-001`)
+//! - [`UncheckedFinancialArithmeticRule`] (`ARK-ARITH-001`)
+//! - [`LargeFixedStructFootprintRule`] (`ARK-FOOT-001`)
 
 mod custom_account_auth;
 mod external_call_order;
@@ -88,5 +92,9 @@ pub fn default_ast_rules() -> Vec<Box<dyn AstRule>> {
         Box::new(UnprotectedInitializeRule),
         Box::new(CustomAccountCheckAuthRule),
         Box::new(WeakLedgerRandomnessRule),
+        Box::new(MissingPrivilegedEventRule),
+        Box::new(StateMutationAfterExternalCallRule),
+        Box::new(StorageGetUnwrapRule),
+        Box::new(UncheckedFinancialArithmeticRule),
     ]
 }

@@ -19,10 +19,14 @@ pub use diagnostic::{
 };
 pub use model::{
     ContractModule, EnumSpec, EnumVariantSpec, ErrorEnumSpec, EventParamSpec, EventSpec,
-    FootprintEstimator, FunctionParamSpec, FunctionSpec, SourceOrigin, StorageTier,
-    StructFieldSpec, StructSpec, TupleStructSpec, TypeRef, UnionCaseSpec, UnionSpec,
-    check_sep40_conformance, check_sep41_conformance, check_sep050_conformance,
-    estimate_sc_symbol_xdr_bytes,
+    FootprintEstimator, FunctionParamSpec, FunctionSpec, SEP_RULE_IDS, SepEntrypoint,
+    SepInterfaceSpec, SourceOrigin, StorageTier, StructFieldSpec, StructSpec, TupleStructSpec,
+    TypeRef, UnionCaseSpec, UnionSpec, check_sep_interface, check_sep40_conformance,
+    check_sep41_conformance, check_sep050_conformance, estimate_sc_symbol_xdr_bytes,
+};
+pub use quick_fix::{
+    QuickFix, extend_ttl_quick_fix, quick_fixes_for, remediation_quick_fix,
+    render_suggested_patches, require_auth_upgrade_quick_fix, sorark_ignore_quick_fix,
 };
 
 #[cfg(test)]

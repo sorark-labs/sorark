@@ -20,13 +20,10 @@ pub use parser::{
 pub use rules::{
     AstRule, CriticalStateInTempStorageRule, CustomAccountCheckAuthRule, InvalidSymbolLiteralRule,
     InvalidTtlBoundsRule, LargeFixedStructFootprintRule, LoopStorageAccessRule,
-    MissingExtendTtlRule, MissingUpgradeMechanismRule, RedundantHasBeforeGetRule,
-    UnboundedInstanceStorageRule, UnprotectedInitializeRule, UnprotectedWasmUpgradeRule,
-    WeakLedgerRandomnessRule, default_ast_rules,
-};
-pub use rules::{
-    MissingPrivilegedEventRule, StateMutationAfterExternalCallRule, StorageGetUnwrapRule,
-    UncheckedFinancialArithmeticRule,
+    MissingExtendTtlRule, MissingPrivilegedEventRule, MissingUpgradeMechanismRule,
+    RedundantHasBeforeGetRule, StateMutationAfterExternalCallRule, StorageGetUnwrapRule,
+    UnboundedInstanceStorageRule, UncheckedFinancialArithmeticRule, UnprotectedInitializeRule,
+    UnprotectedWasmUpgradeRule, WeakLedgerRandomnessRule, default_ast_rules,
 };
 pub use scanner::{AstScanReport, run_rules_on_context, scan_rust_path};
 

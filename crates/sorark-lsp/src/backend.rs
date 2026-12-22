@@ -1,9 +1,11 @@
 //! LSP backend: document lifecycle handling, SORARK analysis, and JSON-RPC dispatch.
 
-use crate::convert::{LspDiagnostic, to_lsp_diagnostics};
+use crate::convert::{
+    LspDiagnostic, quick_fix_to_code_action, rule_descriptor_to_hover, to_lsp_diagnostics,
+};
 use serde_json::{Value, json};
 use sorark_ast::{parse_single_source, run_rules_on_context};
-use sorark_ir::SorarkConfig;
+use sorark_ir::{Diagnostic, SorarkConfig, find_rule_descriptor, quick_fixes_for};
 use std::collections::HashMap;
 
 /// In-memory open-document store keyed by LSP document URI.
@@ -34,21 +36,29 @@ impl DocumentStore {
     }
 }
 
-/// Runs the SORARK AST rules over one Rust buffer and converts findings to LSP diagnostics.
+/// Runs the SORARK AST rules over one Rust buffer and returns raw SORARK diagnostics.
 #[must_use]
-pub fn analyze_rust_source(source: &str, file_label: &str) -> Vec<LspDiagnostic> {
+pub fn analyze_rust_diagnostics(source: &str, file_label: &str) -> Vec<Diagnostic> {
     match parse_single_source("sorark_lsp", file_label, source) {
-        Ok(ctx) => to_lsp_diagnostics(&run_rules_on_context(&ctx, &SorarkConfig::default())),
+        Ok(ctx) => run_rules_on_context(&ctx, &SorarkConfig::default()),
         Err(_) => Vec::new(),
     }
 }
 
-/// Builds the `initialize` response advertising full text-document synchronization.
+/// Runs the SORARK AST rules over one Rust buffer and converts findings to LSP diagnostics.
+#[must_use]
+pub fn analyze_rust_source(source: &str, file_label: &str) -> Vec<LspDiagnostic> {
+    to_lsp_diagnostics(&analyze_rust_diagnostics(source, file_label))
+}
+
+/// Builds the `initialize` response advertising full text-document sync, code actions, and hover.
 #[must_use]
 pub fn initialize_result() -> Value {
     json!({
         "capabilities": {
             "textDocumentSync": 1,
+            "codeActionProvider": true,
+            "hoverProvider": true,
             "documentSelector": [{ "language": "rust", "scheme": "file" }]
         },
         "serverInfo": {
@@ -76,9 +86,9 @@ pub fn handle_message(store: &mut DocumentStore, message: &Value) -> Option<(Val
     match method {
         "initialize" => {
             let result = initialize_result();
-            Some((respond(id, result), true))
+            Some((respond(id, &result), true))
         }
-        "shutdown" => Some((respond(id, Value::Null), true)),
+        "shutdown" => Some((respond(id, &Value::Null), true)),
         "exit" => Some((Value::Null, false)),
         "textDocument/didOpen" => {
             let uri = document_uri(message, &["textDocument", "uri"])?;
@@ -106,8 +116,62 @@ pub fn handle_message(store: &mut DocumentStore, message: &Value) -> Option<(Val
             }
             Some((publish_for(store, &uri), true))
         }
+        "textDocument/codeAction" => {
+            let uri = document_uri(message, &["textDocument", "uri"])?;
+            let start_line = pointer(message, &["range", "start", "line"])
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let end_line = pointer(message, &["range", "end", "line"])
+                .and_then(Value::as_u64)
+                .unwrap_or(start_line as u64) as usize;
+            let actions = code_actions_for_range(store, &uri, start_line, end_line);
+            Some((respond(id, &Value::Array(actions)), true))
+        }
+        "textDocument/hover" => {
+            let uri = document_uri(message, &["textDocument", "uri"])?;
+            let line = pointer(message, &["position", "line"])
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let hover = hover_for_line(store, &uri, line).unwrap_or(Value::Null);
+            Some((respond(id, &hover), true))
+        }
         _ => None,
     }
+}
+
+/// Computes LSP `CodeAction` items for diagnostics intersecting 0-based `[start_line, end_line]`.
+fn code_actions_for_range(
+    store: &DocumentStore,
+    uri: &str,
+    start_line: usize,
+    end_line: usize,
+) -> Vec<Value> {
+    let Some(text) = store.get(uri) else {
+        return Vec::new();
+    };
+    analyze_rust_diagnostics(text, uri)
+        .iter()
+        .filter(|diag| {
+            diag.span.as_ref().is_some_and(|span| {
+                let zero_line = span.line.saturating_sub(1);
+                zero_line >= start_line && zero_line <= end_line
+            })
+        })
+        .flat_map(quick_fixes_for)
+        .map(|fix| quick_fix_to_code_action(uri, &fix))
+        .collect()
+}
+
+/// Computes an LSP `Hover` payload for the first diagnostic on 0-based `line`, if any.
+fn hover_for_line(store: &DocumentStore, uri: &str, line: usize) -> Option<Value> {
+    let text = store.get(uri)?;
+    let diag = analyze_rust_diagnostics(text, uri).into_iter().find(|d| {
+        d.span
+            .as_ref()
+            .is_some_and(|span| span.line.saturating_sub(1) == line)
+    })?;
+    let descriptor = find_rule_descriptor(&diag.rule_id)?;
+    Some(rule_descriptor_to_hover(&descriptor))
 }
 
 /// Publishes diagnostics for `uri` from its stored text (empty array clears prior findings).
@@ -137,7 +201,7 @@ fn document_uri(message: &Value, path: &[&str]) -> Option<String> {
 }
 
 /// Wraps a result payload into a JSON-RPC response for `id`.
-fn respond(id: Option<Value>, result: Value) -> Value {
+fn respond(id: Option<Value>, result: &Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id.unwrap_or(Value::Null), "result": result })
 }
 
@@ -240,5 +304,64 @@ mod tests {
         let exit = json!({ "jsonrpc": "2.0", "method": "exit" });
         let (_, keep_running) = handle_message(&mut store, &exit).unwrap();
         assert!(!keep_running);
+    }
+
+    #[test]
+    fn handle_message_serves_code_actions_and_hover_for_diagnostics() {
+        let mut store = DocumentStore::default();
+        store.set("file:///src/lib.rs", UNSAFE_SOURCE.to_string());
+
+        // Line 12 (0-based 11) is `env.storage().instance().set(&DataKey::Admin, &admin);`
+        let diags = analyze_rust_diagnostics(UNSAFE_SOURCE, "file:///src/lib.rs");
+        let stor_diag = diags
+            .iter()
+            .find(|d| d.rule_id == "ARK-STOR-002")
+            .expect("expected ARK-STOR-002");
+        let zero_line = stor_diag.span.as_ref().unwrap().line - 1;
+
+        let action_req = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/codeAction",
+            "params": {
+                "textDocument": { "uri": "file:///src/lib.rs" },
+                "range": {
+                    "start": { "line": zero_line, "character": 0 },
+                    "end": { "line": zero_line, "character": 0 }
+                }
+            }
+        });
+        let (action_resp, keep_running) = handle_message(&mut store, &action_req).unwrap();
+        assert!(keep_running);
+        let actions = action_resp["result"].as_array().unwrap();
+        assert!(
+            actions
+                .iter()
+                .any(|a| a["title"].as_str().unwrap_or("").contains("extend_ttl")),
+            "expected extend_ttl quick fix, got: {actions:#?}"
+        );
+        assert!(
+            actions
+                .iter()
+                .any(|a| a["title"].as_str().unwrap_or("").contains("sorark-ignore")),
+            "expected sorark-ignore quick fix, got: {actions:#?}"
+        );
+
+        let hover_req = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": "file:///src/lib.rs" },
+                "position": { "line": zero_line, "character": 4 }
+            }
+        });
+        let (hover_resp, _) = handle_message(&mut store, &hover_req).unwrap();
+        let hover_md = hover_resp["result"]["contents"]["value"].as_str().unwrap();
+        assert!(
+            hover_md.contains("ARK-"),
+            "expected rule docs, got: {hover_md}"
+        );
+        assert!(hover_md.contains("Remediation:"));
     }
 }

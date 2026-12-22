@@ -56,7 +56,7 @@ fn collect_published_events(file_label: &str, source: &str, ctx: &mut AstAnalysi
         if !line.contains("events().publish") {
             continue;
         }
-        let window = lines.iter().skip(idx).take(3).cloned().collect::<String>();
+        let window = lines.iter().skip(idx).take(3).copied().collect::<String>();
         for name in extract_published_symbol_names(&window) {
             if ctx
                 .module

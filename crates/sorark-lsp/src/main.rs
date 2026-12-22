@@ -16,16 +16,16 @@ mod convert;
 
 use backend::{DocumentStore, handle_message};
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let store = Arc::new(Mutex::new(DocumentStore::default()));
-    let _ = run_server(store);
+    let store = Mutex::new(DocumentStore::default());
+    let _ = run_server(&store);
 }
 
 /// Reads `Content-Length` framed JSON-RPC messages from stdin and writes responses to stdout.
-fn run_server(store: Arc<Mutex<DocumentStore>>) -> std::io::Result<()> {
+fn run_server(store: &Mutex<DocumentStore>) -> std::io::Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut reader = stdin.lock();
