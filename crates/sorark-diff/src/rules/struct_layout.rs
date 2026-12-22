@@ -177,10 +177,37 @@ impl StructLayoutDiffRule {
     ) {
         for old_ts in &old.tuple_structs {
             let Some(new_ts) = new.tuple_structs.iter().find(|t| t.name == old_ts.name) else {
+                self.check_tuple_converted_to_struct(old_ts, new, out);
                 continue;
             };
             self.compare_single_tuple_struct(old_ts, new_ts, out);
         }
+    }
+
+    /// Detects when a tuple struct (`ScVec`) in `v1` was converted into a named struct (`ScMap`)
+    /// in `v2`.
+    fn check_tuple_converted_to_struct(
+        &self,
+        old_ts: &TupleStructSpec,
+        new: &ContractModule,
+        out: &mut Vec<Diagnostic>,
+    ) {
+        let Some(new_s) = new.structs.iter().find(|s| s.name == old_ts.name) else {
+            return;
+        };
+
+        out.push(
+            Diagnostic::builder(self.id(), self.title(), self.category(), Severity::Error)
+                .confidence(Confidence::High)
+                .message(format!(
+                    "#[contracttype] struct `{}` changed representation from tuple struct (`ScVec`) in v1 to named struct (`ScMap`) in v2. Existing on-chain ledger entries will trap on deserialization.",
+                    old_ts.name
+                ))
+                .help("Keep the struct as a tuple struct or create a new versioned type (e.g. `StateV2`).")
+                .maybe_span(SourceSpan::from_optional_file(new_s.file.as_deref(), new_s.line))
+                .contract_item(old_ts.name.clone())
+                .build(),
+        );
     }
 
     /// Checks a single tuple struct pair for element count or positional type changes.
@@ -360,5 +387,237 @@ mod tests {
             }),
             "expected representation-change diagnostic, got: {diags:#?}"
         );
+    }
+
+    fn diff(v1: &ContractModule, v2: &ContractModule) -> Vec<sorark_ir::Diagnostic> {
+        StructLayoutDiffRule.check_diff(v1, v2, &SorarkConfig::default())
+    }
+
+    fn single_field_pair(old_ty: TypeRef, new_ty: TypeRef) -> (ContractModule, ContractModule) {
+        let mut v1 = rs_module("v1");
+        v1.structs.push(named_struct("State", &[("value", old_ty)]));
+        let mut v2 = rs_module("v2");
+        v2.structs.push(named_struct("State", &[("value", new_ty)]));
+        (v1, v2)
+    }
+
+    // --- edge-case detections (issue #182) ---
+
+    #[test]
+    fn triggers_on_tuple_to_named_representation_change() {
+        let mut v1 = rs_module("v1");
+        v1.tuple_structs
+            .push(tuple_struct("State", &[TypeRef::Address, TypeRef::I128]));
+
+        let mut v2 = rs_module("v2");
+        v2.structs.push(named_struct(
+            "State",
+            &[("owner", TypeRef::Address), ("amount", TypeRef::I128)],
+        ));
+
+        let diags = diff(&v1, &v2);
+        assert_eq!(diags.len(), 1, "got: {diags:#?}");
+        assert!(
+            diags[0].message.contains("tuple struct (`ScVec`) in v1")
+                && diags[0].message.contains("named struct (`ScMap`) in v2"),
+            "got: {diags:#?}"
+        );
+        assert_eq!(diags[0].contract_item.as_deref(), Some("State"));
+    }
+
+    #[test]
+    fn triggers_on_tuple_struct_arity_change() {
+        let mut v1 = rs_module("v1");
+        v1.tuple_structs
+            .push(tuple_struct("Pair", &[TypeRef::Address, TypeRef::I128]));
+        let mut v2 = rs_module("v2");
+        v2.tuple_structs.push(tuple_struct(
+            "Pair",
+            &[TypeRef::Address, TypeRef::I128, TypeRef::U32],
+        ));
+
+        let diags = diff(&v1, &v2);
+        assert_eq!(diags.len(), 1, "got: {diags:#?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("changed element count from 2 in v1 to 3 in v2"),
+            "got: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn triggers_on_tuple_struct_positional_swap() {
+        let mut v1 = rs_module("v1");
+        v1.tuple_structs
+            .push(tuple_struct("Pair", &[TypeRef::U32, TypeRef::I128]));
+        let mut v2 = rs_module("v2");
+        v2.tuple_structs
+            .push(tuple_struct("Pair", &[TypeRef::I128, TypeRef::U32]));
+
+        let diags = diff(&v1, &v2);
+        assert_eq!(diags.len(), 2, "got: {diags:#?}");
+        let items: Vec<_> = diags
+            .iter()
+            .filter_map(|d| d.contract_item.as_deref())
+            .collect();
+        assert_eq!(items, ["Pair.0", "Pair.1"]);
+    }
+
+    #[test]
+    fn triggers_on_nested_generic_type_changes() {
+        let cases = [
+            (
+                TypeRef::Vec(Box::new(TypeRef::U32)),
+                TypeRef::Vec(Box::new(TypeRef::U64)),
+            ),
+            (TypeRef::Option(Box::new(TypeRef::I128)), TypeRef::I128),
+            (
+                TypeRef::Map {
+                    key: Box::new(TypeRef::Address),
+                    value: Box::new(TypeRef::I128),
+                },
+                TypeRef::Map {
+                    key: Box::new(TypeRef::Address),
+                    value: Box::new(TypeRef::U128),
+                },
+            ),
+            (TypeRef::BytesN(32), TypeRef::BytesN(64)),
+            (
+                TypeRef::Custom("ConfigV1".into()),
+                TypeRef::Custom("ConfigV2".into()),
+            ),
+        ];
+
+        for (old_ty, new_ty) in cases {
+            let (v1, v2) = single_field_pair(old_ty.clone(), new_ty.clone());
+            let diags = diff(&v1, &v2);
+            assert_eq!(
+                diags.len(),
+                1,
+                "expected one diagnostic for `{old_ty}` -> `{new_ty}`, got: {diags:#?}"
+            );
+            assert!(diags[0].message.contains("changed type"), "got: {diags:#?}");
+        }
+    }
+
+    #[test]
+    fn triggers_on_rename_that_keeps_the_same_type() {
+        let mut v1 = rs_module("v1");
+        v1.structs
+            .push(named_struct("State", &[("balance", TypeRef::I128)]));
+        let mut v2 = rs_module("v2");
+        v2.structs
+            .push(named_struct("State", &[("amount", TypeRef::I128)]));
+
+        let diags = diff(&v1, &v2);
+        assert_eq!(diags.len(), 2, "got: {diags:#?}");
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.contract_item.as_deref() == Some("State.balance")
+                    && d.message.contains("removed or renamed"))
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.contract_item.as_deref() == Some("State.amount")
+                    && d.message.contains("added new field"))
+        );
+    }
+
+    // --- false-positive regressions (issue #183) ---
+
+    #[test]
+    fn passes_when_named_fields_are_reordered() {
+        let mut v1 = rs_module("v1");
+        v1.structs.push(named_struct(
+            "State",
+            &[("owner", TypeRef::Address), ("amount", TypeRef::I128)],
+        ));
+        let mut v2 = rs_module("v2");
+        v2.structs.push(named_struct(
+            "State",
+            &[("amount", TypeRef::I128), ("owner", TypeRef::Address)],
+        ));
+
+        let diags = diff(&v1, &v2);
+        assert!(diags.is_empty(), "ScMap is keyed by name; got: {diags:#?}");
+    }
+
+    #[test]
+    fn passes_when_tuple_struct_is_unchanged() {
+        let mut v1 = rs_module("v1");
+        v1.tuple_structs
+            .push(tuple_struct("Pair", &[TypeRef::Address, TypeRef::I128]));
+        let v2 = v1.clone();
+
+        let diags = diff(&v1, &v2);
+        assert!(diags.is_empty(), "got: {diags:#?}");
+    }
+
+    #[test]
+    fn passes_when_nested_types_are_identical() {
+        let nested = TypeRef::Map {
+            key: Box::new(TypeRef::Address),
+            value: Box::new(TypeRef::Vec(Box::new(TypeRef::Option(Box::new(
+                TypeRef::Custom("Entry".into()),
+            ))))),
+        };
+        let (v1, v2) = single_field_pair(nested.clone(), nested);
+
+        let diags = diff(&v1, &v2);
+        assert!(diags.is_empty(), "got: {diags:#?}");
+    }
+
+    #[test]
+    fn passes_when_v2_only_adds_a_new_struct() {
+        let mut v1 = rs_module("v1");
+        v1.structs
+            .push(named_struct("State", &[("owner", TypeRef::Address)]));
+        let mut v2 = v1.clone();
+        v2.structs
+            .push(named_struct("StateV2", &[("owner", TypeRef::Address)]));
+        v2.tuple_structs.push(tuple_struct("Pair", &[TypeRef::U32]));
+
+        let diags = diff(&v1, &v2);
+        assert!(diags.is_empty(), "got: {diags:#?}");
+    }
+
+    #[test]
+    fn does_not_report_struct_removed_entirely() {
+        let mut v1 = rs_module("v1");
+        v1.structs
+            .push(named_struct("Legacy", &[("owner", TypeRef::Address)]));
+        v1.tuple_structs
+            .push(tuple_struct("LegacyPair", &[TypeRef::U32]));
+        let v2 = rs_module("v2");
+
+        let diags = diff(&v1, &v2);
+        assert!(diags.is_empty(), "got: {diags:#?}");
+    }
+
+    #[test]
+    fn reports_only_the_struct_that_changed() {
+        let mut v1 = rs_module("v1");
+        v1.structs
+            .push(named_struct("Config", &[("admin", TypeRef::Address)]));
+        v1.structs
+            .push(named_struct("State", &[("count", TypeRef::U32)]));
+        let mut v2 = rs_module("v2");
+        v2.structs
+            .push(named_struct("Config", &[("admin", TypeRef::Address)]));
+        v2.structs
+            .push(named_struct("State", &[("count", TypeRef::U64)]));
+
+        let diags = diff(&v1, &v2);
+        assert_eq!(diags.len(), 1, "got: {diags:#?}");
+        assert_eq!(diags[0].contract_item.as_deref(), Some("State.count"));
+    }
+
+    #[test]
+    fn passes_on_empty_modules() {
+        let diags = diff(&rs_module("v1"), &rs_module("v2"));
+        assert!(diags.is_empty(), "got: {diags:#?}");
     }
 }

@@ -1,0 +1,223 @@
+[
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "allowance",
+    "help": "Implement `pub fn allowance(env: Env, from: Address, spender: Address) -> i128` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `allowance(env: Env, from: Address, spender: Address) -> i128`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "approve",
+    "help": "Implement `pub fn approve(env: Env, from: Address, spender: Address, amount: i128, expiration_ledger: u32)` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `approve(env: Env, from: Address, spender: Address, amount: i128, expiration_ledger: u32)`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "balance",
+    "help": "Update `balance` to match the exact SEP-41 signature: `pub fn balance(env: Env, id: Address) -> i128`.",
+    "message": "Entrypoint `balance` has signature `balance(env: Env, id: Address) -> u64`, which does not match the SEP-41 specification `balance(env: Env, id: Address) -> i128`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "lib.rs",
+      "line": 6,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "transfer",
+    "help": "Implement `pub fn transfer(env: Env, from: Address, to: Address, amount: i128)` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `transfer(env: Env, from: Address, to: Address, amount: i128)`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "transfer_from",
+    "help": "Implement `pub fn transfer_from(env: Env, spender: Address, from: Address, to: Address, amount: i128)` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `transfer_from(env: Env, spender: Address, from: Address, to: Address, amount: i128)`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "burn",
+    "help": "Implement `pub fn burn(env: Env, from: Address, amount: i128)` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `burn(env: Env, from: Address, amount: i128)`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "burn_from",
+    "help": "Implement `pub fn burn_from(env: Env, spender: Address, from: Address, amount: i128)` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `burn_from(env: Env, spender: Address, from: Address, amount: i128)`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "decimals",
+    "help": "Implement `pub fn decimals(env: Env) -> u32` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `decimals(env: Env) -> u32`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "name",
+    "help": "Implement `pub fn name(env: Env) -> String` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `name(env: Env) -> String`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "symbol",
+    "help": "Implement `pub fn symbol(env: Env) -> String` in `#[contractimpl]` (or implement `soroban_sdk::token::TokenInterface`).",
+    "message": "Contract `token` is missing required Stellar SEP-41 token entrypoint `symbol(env: Env) -> String`.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing or Non-Conformant SEP-41 Token Interface Entrypoint"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "transfer",
+    "help": "Add a `#[contractevent]` struct named `Transfer` (PascalCase) or publish it via `env.events().publish((symbol_short!(\"transfer\"), ...), ...)`.",
+    "message": "Contract `token` does not declare or publish the required SEP-41 `transfer` event.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "warning",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing Required SEP-41 Token Event"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "approve",
+    "help": "Add a `#[contractevent]` struct named `Approve` (PascalCase) or publish it via `env.events().publish((symbol_short!(\"approve\"), ...), ...)`.",
+    "message": "Contract `token` does not declare or publish the required SEP-41 `approve` event.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "warning",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing Required SEP-41 Token Event"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "burn",
+    "help": "Add a `#[contractevent]` struct named `Burn` (PascalCase) or publish it via `env.events().publish((symbol_short!(\"burn\"), ...), ...)`.",
+    "message": "Contract `token` does not declare or publish the required SEP-41 `burn` event.",
+    "rule_id": "ARK-SEP-041",
+    "severity": "warning",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "token",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing Required SEP-41 Token Event"
+  }
+]

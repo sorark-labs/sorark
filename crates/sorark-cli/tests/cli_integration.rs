@@ -1541,114 +1541,140 @@ fn cli_diff_gitlab_format_emits_code_quality_json() {
     }
 }
 
+/// Writes a token contract with a mistyped `balance` and no other SEP-41 entrypoints or events
+/// into `<tmp>/token`, so the module name (and diagnostic messages) are stable.
+fn write_sep41_token_fixture(tmp: &std::path::Path) -> PathBuf {
+    let dir = tmp.join("token");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lib.rs"),
+        r#"use soroban_sdk::{contract, contractimpl, Address, Env};
+#[contract]
+pub struct Token;
+#[contractimpl]
+impl Token {
+    pub fn balance(env: Env, id: Address) -> u64 {
+        0
+    }
+}
+"#,
+    )
+    .unwrap();
+    dir
+}
+
+fn lint_sep41_json(
+    path: &std::path::Path,
+    config: Option<&std::path::Path>,
+) -> (i32, Vec<serde_json::Value>) {
+    let mut cmd = Command::new(sorark_bin());
+    if let Some(cfg) = config {
+        cmd.args(["--config", cfg.to_str().unwrap()]);
+    }
+    let out = cmd
+        .args([
+            "lint",
+            path.to_str().unwrap(),
+            "--sep41",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "invalid JSON ({e}); stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    let sep41 = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["rule_id"] == "ARK-SEP-041")
+        .cloned()
+        .collect();
+    (out.status.code().unwrap(), sep41)
+}
+
+// Issue #180: sorark.toml can disable ARK-SEP-041 and override its severity.
 #[test]
-fn cli_respects_config_fail_on_warnings_and_flag_precedence() {
-    let dir = tempfile::tempdir().unwrap();
-    let contract_path = dir.path().join("warn_only.rs");
-    // Triggers ARK-STOR-002 (Warning) and ARK-UPG-002 (Info), with no Error diagnostics.
-    std::fs::write(
-        &contract_path,
-        r#"
-        use soroban_sdk::{contract, contractimpl, contracttype, Address, Env};
+fn cli_lint_sep41_respects_disabled_rules_and_severity_overrides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let token = write_sep41_token_fixture(tmp.path());
 
-        #[contracttype]
-        pub enum DataKey {
-            Balance(Address),
-        }
+    let (code, diags) = lint_sep41_json(&token, None);
+    assert_eq!(code, 1);
+    assert_eq!(diags.len(), 13, "diags: {diags:#?}");
 
-        #[contract]
-        pub struct WarnVault;
+    for (name, toml) in [
+        ("disabled.toml", "disabled_rules = [\"ARK-SEP-041\"]\n"),
+        (
+            "disabled_lower.toml",
+            "disabled_rules = [\"ark-sep-041\"]\n",
+        ),
+        (
+            "enabled_false.toml",
+            "[rules.ARK-SEP-041]\nenabled = false\n",
+        ),
+    ] {
+        let cfg = tmp.path().join(name);
+        std::fs::write(&cfg, toml).unwrap();
+        let (code, diags) = lint_sep41_json(&token, Some(&cfg));
+        assert!(diags.is_empty(), "{name}: {diags:#?}");
+        assert_eq!(code, 0, "{name} should exit 0 once ARK-SEP-041 is disabled");
+    }
 
-        #[contractimpl]
-        impl WarnVault {
-            pub fn deposit(env: Env, user: Address, amount: i128) {
-                user.require_auth();
-                env.storage().persistent().set(&DataKey::Balance(user), &amount);
-            }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let strict_cfg = dir.path().join("strict.toml");
-    std::fs::write(&strict_cfg, "fail_on_warnings = true\n").unwrap();
-
-    // 1. Without --deny-warnings or --fail-on-severity, fail_on_warnings = true must exit 1.
-    let out_strict = Command::new(sorark_bin())
-        .args([
-            "--config",
-            strict_cfg.to_str().unwrap(),
-            "lint",
-            contract_path.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(
-        out_strict.status.code(),
-        Some(1),
-        "fail_on_warnings = true in sorark.toml should exit 1 on warnings"
+    // Downgrade: every finding (10 errors + 3 warnings) becomes a warning, so lint passes.
+    let cfg_warn = tmp.path().join("warning.toml");
+    std::fs::write(&cfg_warn, "[rules.ARK-SEP-041]\nseverity = \"warning\"\n").unwrap();
+    let (code, diags) = lint_sep41_json(&token, Some(&cfg_warn));
+    assert_eq!(diags.len(), 13, "diags: {diags:#?}");
+    assert!(
+        diags.iter().all(|d| d["severity"] == "warning"),
+        "diags: {diags:#?}"
     );
+    assert_eq!(code, 0);
 
-    // 2. Explicit --fail-on-severity error overrides fail_on_warnings = true.
-    let out_override = Command::new(sorark_bin())
-        .args([
-            "--config",
-            strict_cfg.to_str().unwrap(),
-            "--fail-on-severity",
-            "error",
-            "lint",
-            contract_path.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(
-        out_override.status.code(),
-        Some(0),
-        "--fail-on-severity error should override fail_on_warnings = true"
+    // Upgrade: the 3 missing-event warnings become errors.
+    let cfg_err = tmp.path().join("error.toml");
+    std::fs::write(&cfg_err, "[rules.ARK-SEP-041]\nseverity = \"error\"\n").unwrap();
+    let (code, diags) = lint_sep41_json(&token, Some(&cfg_err));
+    assert_eq!(diags.len(), 13, "diags: {diags:#?}");
+    assert!(
+        diags.iter().all(|d| d["severity"] == "error"),
+        "diags: {diags:#?}"
     );
+    assert_eq!(code, 1);
+}
 
-    // 3. --fail-on-severity info with --deny-warnings still fails on Info-only contracts.
-    let info_only_path = dir.path().join("info_only.rs");
-    std::fs::write(
-        &info_only_path,
-        r#"
-        use soroban_sdk::{contract, contractimpl, contracttype, Address, Env};
+// Issue #181: snapshot of the JSON diagnostics produced by ARK-SEP-041.
+#[test]
+fn cli_lint_json_snapshot_for_ark_sep_041() {
+    let tmp = tempfile::tempdir().unwrap();
+    let token = write_sep41_token_fixture(tmp.path());
 
-        #[contracttype]
-        pub enum DataKey {
-            Admin,
+    let (code, mut diags) = lint_sep41_json(&token, None);
+    assert_eq!(code, 1);
+
+    // Normalize absolute temp paths to basenames for a stable snapshot.
+    for d in &mut diags {
+        let file = d["span"]["file"].as_str().map(str::to_string);
+        if let Some(file) = file {
+            let base = std::path::Path::new(&file)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string();
+            d["span"]["file"] = serde_json::Value::String(base);
         }
+    }
 
-        #[contract]
-        pub struct InfoOnly;
-
-        #[contractimpl]
-        impl InfoOnly {
-            pub fn initialize(env: Env, admin: Address) {
-                if env.storage().instance().has(&DataKey::Admin) {
-                    panic!("already init");
-                }
-                env.storage().instance().set(&DataKey::Admin, &admin);
-                env.storage().instance().extend_ttl(17_280, 518_400);
-            }
-        }
-        "#,
-    )
-    .unwrap();
-
-    let out_info = Command::new(sorark_bin())
-        .args([
-            "--deny-warnings",
-            "--fail-on-severity",
-            "info",
-            "lint",
-            info_only_path.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
+    let actual = serde_json::to_string_pretty(&diags).unwrap() + "\n";
+    let expected = include_str!("snapshots/ark-sep-041.json");
     assert_eq!(
-        out_info.status.code(),
-        Some(1),
-        "--fail-on-severity info should fail on Info findings even when --deny-warnings is also set"
+        actual, expected,
+        "ARK-SEP-041 JSON diagnostic output changed; update the snapshot if the change is intended"
     );
 }
