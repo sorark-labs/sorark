@@ -208,7 +208,7 @@ exclude_paths = ["target", ".git"]
     /// Generates a strict `sorark.toml` template suitable for high-assurance CI pipelines.
     ///
     /// Enables `fail_on_warnings` and upgrades `ARK-STOR-002` (missing `extend_ttl`) and
-    /// `ARK-STOR-006` (temporary-storage exploit pattern) to `"error"` severity.
+    /// `ARK-STOR-006` (storage access inside loops) to `"error"` severity.
     #[must_use]
     pub fn strict_toml_template() -> &'static str {
         r#"# SORARK Configuration (sorark.toml) - Strict Profile

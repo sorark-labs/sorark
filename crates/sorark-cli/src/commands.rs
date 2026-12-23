@@ -51,6 +51,14 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
         cli.fail_on_severity.clone()
     };
 
+    // #42: config.fail_on_warnings from sorark.toml must be honoured even
+    // when neither --fail-on-severity nor --deny-warnings was supplied.
+    let fail_on_severity = if fail_on_severity.is_none() && config.fail_on_warnings {
+        Some(FailOnSeverity::Warning)
+    } else {
+        fail_on_severity
+    };
+
     // Keep config.fail_on_warnings in sync for backwards-compatible internal use
     if matches!(
         fail_on_severity,

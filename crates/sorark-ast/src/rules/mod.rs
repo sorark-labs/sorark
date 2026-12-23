@@ -21,6 +21,7 @@ mod redundant_has;
 mod struct_footprint;
 mod symbol_length;
 mod temp_critical_state;
+mod auth_ordering;
 mod external_call_order;
 mod storage_unwrap;
 mod unbounded_instance;
@@ -83,3 +84,5 @@ pub fn default_ast_rules() -> Vec<Box<dyn AstRule>> {
         Box::new(MissingPrivilegedEventRule),
     ]
 }
+
+pub use auth_ordering::auth_after_state_mutation;

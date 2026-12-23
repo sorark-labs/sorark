@@ -1,6 +1,7 @@
 //! Output formatting dispatchers (`Text`, `Json`, `Sarif`, `Markdown`, and `Github`) for `sorark-cli`.
 
 mod github;
+mod html;
 mod inspect;
 mod json;
 mod markdown;
@@ -9,6 +10,7 @@ mod text;
 
 use clap::ValueEnum;
 use github::render_diagnostics_github;
+use html::render_diagnostics_html;
 use inspect::{render_wasm_inspection_markdown, render_wasm_inspection_text};
 use json::render_diagnostics_json;
 use markdown::{render_diagnostics_markdown, render_rule_explain_markdown, render_rules_markdown};
@@ -31,6 +33,8 @@ pub enum OutputFormat {
     Markdown,
     /// GitHub Actions workflow annotation commands (`::error file=...,line=...::...`).
     Github,
+    /// Self-contained HTML5 audit report.
+    Html,
 }
 
 /// Aggregate count of findings grouped by [`Severity`].
@@ -76,6 +80,7 @@ pub fn render_diagnostics(
         OutputFormat::Sarif => render_diagnostics_sarif(diagnostics),
         OutputFormat::Markdown => Ok(render_diagnostics_markdown(diagnostics)),
         OutputFormat::Github => Ok(render_diagnostics_github(diagnostics)),
+        OutputFormat::Html => Ok(render_diagnostics_html(diagnostics)),
     }
 }
 
@@ -87,7 +92,7 @@ pub fn render_wasm_inspection(
     match format {
         OutputFormat::Json | OutputFormat::Sarif => serde_json::to_string_pretty(report),
         OutputFormat::Markdown => Ok(render_wasm_inspection_markdown(report)),
-        OutputFormat::Text | OutputFormat::Github => Ok(render_wasm_inspection_text(report)),
+        OutputFormat::Text | OutputFormat::Github | OutputFormat::Html => Ok(render_wasm_inspection_text(report)),
     }
 }
 
@@ -99,7 +104,7 @@ pub fn render_rule_catalog(
     match format {
         OutputFormat::Json | OutputFormat::Sarif => serde_json::to_string_pretty(catalog),
         OutputFormat::Markdown => Ok(render_rules_markdown(catalog)),
-        OutputFormat::Text | OutputFormat::Github => Ok(render_rules_text(catalog)),
+        OutputFormat::Text | OutputFormat::Github | OutputFormat::Html => Ok(render_rules_text(catalog)),
     }
 }
 
@@ -111,6 +116,6 @@ pub fn render_rule_explanation(
     match format {
         OutputFormat::Json | OutputFormat::Sarif => serde_json::to_string_pretty(rule),
         OutputFormat::Markdown => Ok(render_rule_explain_markdown(rule)),
-        OutputFormat::Text | OutputFormat::Github => Ok(render_rule_explain_text(rule)),
+        OutputFormat::Text | OutputFormat::Github | OutputFormat::Html => Ok(render_rule_explain_text(rule)),
     }
 }
