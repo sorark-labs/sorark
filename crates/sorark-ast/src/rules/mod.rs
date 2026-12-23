@@ -20,6 +20,7 @@
 //! - [`LargeFixedStructFootprintRule`] (`ARK-FOOT-001`)
 
 mod custom_account_auth;
+mod auth_ordering;
 mod external_call_order;
 mod invalid_ttl_bounds;
 mod loop_storage;
@@ -98,3 +99,5 @@ pub fn default_ast_rules() -> Vec<Box<dyn AstRule>> {
         Box::new(UncheckedFinancialArithmeticRule),
     ]
 }
+
+pub use auth_ordering::auth_after_state_mutation;
