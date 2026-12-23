@@ -120,14 +120,38 @@ pub struct WeakRandomnessSite {
     pub source_method: String,
 }
 
+/// Visibility and Soroban contract-entrypoint classification of a parsed function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FunctionKind {
+    /// Public method inside a `#[contractimpl]` block (exported Soroban entrypoint).
+    ContractEntrypoint,
+    /// Public helper function outside `#[contractimpl]`.
+    PublicHelper,
+    /// Private helper function.
+    PrivateHelper,
+}
+
+impl FunctionKind {
+    /// Classifies a function from its `#[contractimpl]` membership and visibility.
+    #[must_use]
+    pub const fn from_flags(is_contract_entrypoint: bool, is_pub: bool) -> Self {
+        if is_contract_entrypoint {
+            Self::ContractEntrypoint
+        } else if is_pub {
+            Self::PublicHelper
+        } else {
+            Self::PrivateHelper
+        }
+    }
+}
+
 /// Summary of a single parsed function (`#[contractimpl]` method or module helper function).
 #[derive(Debug, Clone)]
 pub struct ParsedFunction {
     pub name: String,
     /// Optional module-qualified identifier (e.g. `"storage::bump_instance"`).
     pub qualified_name: Option<String>,
-    pub is_contract_entrypoint: bool,
-    pub is_pub: bool,
+    pub kind: FunctionKind,
     pub file: String,
     pub line: usize,
     pub column: usize,
@@ -142,6 +166,23 @@ pub struct ParsedFunction {
     pub arithmetic_ops: Vec<ArithmeticSite>,
     pub weak_randomness_sites: Vec<WeakRandomnessSite>,
     pub has_event_publish: bool,
+}
+
+impl ParsedFunction {
+    /// Returns `true` if this function is an exported `#[contractimpl]` entrypoint.
+    #[must_use]
+    pub const fn is_contract_entrypoint(&self) -> bool {
+        matches!(self.kind, FunctionKind::ContractEntrypoint)
+    }
+
+    /// Returns `true` if this function is publicly visible.
+    #[must_use]
+    pub const fn is_pub(&self) -> bool {
+        matches!(
+            self.kind,
+            FunctionKind::ContractEntrypoint | FunctionKind::PublicHelper
+        )
+    }
 }
 
 /// Complete Pass-1 AST analysis context across a Soroban crate/module.

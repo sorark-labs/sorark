@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 env:
   CARGO_TERM_COLOR: always
@@ -82,3 +82,25 @@ jobs:
         run: |
           test "${{ steps.broken.outputs.exit-code }}" = "1"
           test -s "${{ steps.broken.outputs.report-path }}"
+
+  fuzz-smoke:
+    name: WASM parser fuzz smoke (nightly, 15 s)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust nightly toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Run fuzz smoke test (15 s)
+        run: cargo fuzz run parse_wasm_bytes -- -max_total_time=15
+        working-directory: crates/sorark-wasm

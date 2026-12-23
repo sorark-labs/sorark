@@ -31,7 +31,7 @@ impl AstRule for UnprotectedInitializeRule {
             if !is_initialize_function(&func.name) {
                 continue;
             }
-            if !func.is_contract_entrypoint {
+            if !func.is_contract_entrypoint() {
                 continue;
             }
             if ctx.is_suppressed(&func.file, func.line, self.id()) {
@@ -67,7 +67,7 @@ impl AstRule for UnprotectedInitializeRule {
                     .help("Add an initialization guard: check `env.storage().instance().has(&DataKey::Admin)` or `env.storage().instance().get(&DataKey::Admin)` and panic if already set, or use a dedicated `is_initialized` flag.")
                     .span(
                         SourceSpan::new(&func.file, func.line, func.column)
-                            .with_snippet(&extract_function_signature(&func.name)),
+                            .with_snippet(extract_function_signature(&func.name)),
                     )
                     .contract_item(&func.name)
                     .build(),
@@ -96,7 +96,7 @@ fn has_storage_read_check(func: &ParsedFunction) -> bool {
 
 /// Extracts a simple function signature for display purposes.
 fn extract_function_signature(name: &str) -> String {
-    format!("pub fn {}(...)", name)
+    format!("pub fn {name}(...)")
 }
 
 impl AstAnalysisContext {

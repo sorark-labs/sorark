@@ -36,7 +36,7 @@ impl DiffRule for AuthRegressionDiffRule {
                     .confidence(Confidence::High)
                     .message(format!("Entrypoint `{}` lost its require_auth guard in v2.", old_fn.name))
                     .help("Restore a direct or helper require_auth() check before changing protected state.")
-                    .span(SourceSpan::from_optional_file(new_fn.file.as_deref(), new_fn.line))
+                    .maybe_span(SourceSpan::from_optional_file(new_fn.file.as_deref(), new_fn.line))
                     .contract_item(old_fn.name.clone()).build());
             }
         }

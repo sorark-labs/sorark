@@ -121,9 +121,9 @@ impl<'a> FnBodyAnalyzer<'a> {
             return true;
         }
         match &*node.receiver {
-            Expr::Path(ep) if ep.path.segments.len() == 1 => {
-                self.client_vars.contains(&ep.path.segments[0].ident.to_string())
-            }
+            Expr::Path(ep) if ep.path.segments.len() == 1 => self
+                .client_vars
+                .contains(&ep.path.segments[0].ident.to_string()),
             other => is_client_constructor(other),
         }
     }
@@ -147,8 +147,7 @@ impl<'a> FnBodyAnalyzer<'a> {
     pub(super) fn into_parsed_function(
         self,
         name: String,
-        is_contract_entrypoint: bool,
-        is_pub: bool,
+        kind: super::context::FunctionKind,
         file: &str,
         line: usize,
         column: usize,
@@ -156,8 +155,7 @@ impl<'a> FnBodyAnalyzer<'a> {
         ParsedFunction {
             name,
             qualified_name: None,
-            is_contract_entrypoint,
-            is_pub,
+            kind,
             file: file.to_string(),
             line,
             column,
@@ -438,20 +436,19 @@ impl<'ast> Visit<'ast> for FnBodyAnalyzer<'_> {
             });
         }
 
-        if method_name == "unwrap" || method_name == "expect" {
-            if let Expr::MethodCall(get) = &*node.receiver
-                && get.method == "get"
-                && let Some(tier) = detect_storage_tier_on_receiver(&get.receiver)
-            {
-                let (line, column, snippet) = self.line_snippet(node.method.span());
-                self.storage_unwraps.push(StorageUnwrapSite {
-                    tier,
-                    method: method_name.clone(),
-                    line,
-                    column,
-                    snippet,
-                });
-            }
+        if (method_name == "unwrap" || method_name == "expect")
+            && let Expr::MethodCall(get) = &*node.receiver
+            && get.method == "get"
+            && let Some(tier) = detect_storage_tier_on_receiver(&get.receiver)
+        {
+            let (line, column, snippet) = self.line_snippet(node.method.span());
+            self.storage_unwraps.push(StorageUnwrapSite {
+                tier,
+                method: method_name.clone(),
+                line,
+                column,
+                snippet,
+            });
         }
 
         if method_name == "require_auth" || method_name == "require_auth_for_args" {

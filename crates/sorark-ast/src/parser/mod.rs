@@ -16,7 +16,7 @@ mod suppression;
 mod types;
 
 pub use context::{
-    AstAnalysisContext, ParsedFunction, StorageOp, StorageOpKind, SymbolLiteralCall,
+    AstAnalysisContext, FunctionKind, ParsedFunction, StorageOp, StorageOpKind, SymbolLiteralCall,
     WasmUpgradeCall,
 };
 pub use suppression::parse_inline_suppressions;
@@ -27,7 +27,7 @@ use items::{
     analyze_free_fn, has_soroban_attr, parse_contracterror_enum, parse_contractevent_struct,
     parse_contracttype_enum, parse_contracttype_struct, parse_impl_block,
 };
-use sorark_ir::{ContractModule, SourceOrigin};
+use sorark_ir::{ContractModule, EventSpec, SourceOrigin};
 use std::collections::HashMap;
 use syn::{File, Item};
 
@@ -43,8 +43,57 @@ pub fn parse_rust_source_into_context(
 
     collect_module_constants(&syntax.items, &mut ctx.constants);
     collect_module_items(file_label, &source_lines, &syntax.items, ctx);
+    collect_published_events(file_label, source, ctx);
 
     Ok(())
+}
+
+/// Extracts legacy `env.events().publish((symbol_short!("transfer"), ...), ...)` publications
+/// into [`ContractModule::events`] so `ARK-SEP-041` can verify standard token events.
+fn collect_published_events(file_label: &str, source: &str, ctx: &mut AstAnalysisContext) {
+    let lines: Vec<&str> = source.lines().collect();
+    for (idx, line) in lines.iter().enumerate() {
+        if !line.contains("events().publish") {
+            continue;
+        }
+        let window = lines.iter().skip(idx).take(3).copied().collect::<String>();
+        for name in extract_published_symbol_names(&window) {
+            if ctx
+                .module
+                .events
+                .iter()
+                .any(|ev| ev.name.eq_ignore_ascii_case(&name))
+            {
+                continue;
+            }
+            ctx.module.events.push(EventSpec {
+                name: name.clone(),
+                prefix_topics: vec![name],
+                params: Vec::new(),
+                file: Some(file_label.to_string()),
+                line: Some(idx + 1),
+            });
+        }
+    }
+}
+
+/// Finds quoted event names inside a `publish(...)` window, matching both
+/// `symbol_short!("transfer")` and `Symbol::new(&env, "transfer")` forms.
+fn extract_published_symbol_names(window: &str) -> Vec<String> {
+    const MARKERS: [&str; 2] = ["symbol_short!(\"", "Symbol::new(&env, \""];
+    let mut names = Vec::new();
+    for marker in MARKERS {
+        let mut rest = window;
+        while let Some(pos) = rest.find(marker) {
+            let after = &rest[pos + marker.len()..];
+            let Some(end) = after.find('"') else {
+                break;
+            };
+            names.push(after[..end].to_string());
+            rest = &after[end..];
+        }
+    }
+    names
 }
 
 /// Convenience helper to parse a single source string into a standalone [`AstAnalysisContext`].

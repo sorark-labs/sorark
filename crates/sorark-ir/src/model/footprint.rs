@@ -2,6 +2,7 @@
 //! `#[contracttype]` definitions (`ARK-FOOT-001`).
 
 use super::{ContractModule, TypeRef};
+
 use std::collections::HashSet;
 
 /// XDR 4-byte alignment helper (`((len + 3) / 4) * 4`).
@@ -49,10 +50,9 @@ impl<'a> FootprintEstimator<'a> {
             TypeRef::U128 | TypeRef::I128 => Some(20),
             // 4-byte ScVal discriminant + 32-byte payload
             TypeRef::U256 | TypeRef::I256 => Some(36),
-            // ScVal::Address (4-byte disc + 4-byte ScAddress disc + 32-byte hash/ed25519 key)
-            TypeRef::Address => Some(40),
-            // Worst-case 32-char ScSymbol (4-byte disc + 4-byte len + 32 bytes)
-            TypeRef::Symbol => Some(40),
+            // ScVal::Address (4-byte disc + 4-byte ScAddress disc + 32-byte key/hash)
+            // or worst-case 32-char ScSymbol (4-byte disc + 4-byte len + 32 bytes)
+            TypeRef::Address | TypeRef::Symbol => Some(40),
             // Fixed-size BytesN<N>: 4-byte ScVal::Bytes disc + 4-byte length + padded N bytes
             TypeRef::BytesN(n) => Some(4 + 4 + xdr_pad4(*n as usize)),
             // Option<T>: worst-case Some(T) serializes as T directly in Soroban ScVal

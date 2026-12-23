@@ -5,7 +5,7 @@
 //! as the `--old` baseline when testing `sorark diff` against `examples/upgrade-v2-broken`.
 
 use soroban_sdk::{
-    Address, BytesN, Env, contract, contracterror, contractimpl, contracttype,
+    symbol_short, Address, BytesN, Env, contract, contracterror, contractimpl, contracttype,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -45,7 +45,13 @@ pub struct SafeVaultV1;
 #[contractimpl]
 impl SafeVaultV1 {
     pub fn initialize(env: Env, admin: Address) {
+        if env.storage().instance().has(&DataKey::Admin) {
+            panic!("already initialized");
+        }
         admin.require_auth();
+        if env.storage().instance().has(&DataKey::Admin) {
+            panic!("contract already initialized");
+        }
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::TotalShares, &0_i128);
         bump_instance_ttl(&env);
@@ -94,6 +100,8 @@ impl SafeVaultV1 {
 
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         require_admin(&env);
+        env.events()
+            .publish((symbol_short!("upgrade"),), new_wasm_hash.clone());
         env.deployer().update_current_contract_wasm(new_wasm_hash);
         bump_instance_ttl(&env);
     }

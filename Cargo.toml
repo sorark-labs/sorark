@@ -6,17 +6,20 @@ members = [
     "crates/sorark-wasm",
     "crates/sorark-diff",
     "crates/sorark-cli",
+    "crates/sorark-lsp",
 ]
 exclude = [
+    "crates/sorark-ast/fuzz",
     "examples/vulnerable-vault",
     "examples/upgrade-v1",
     "examples/upgrade-v2-broken",
     "examples/sep41-token",
     "examples/sep40-oracle",
+    "crates/sorark-wasm/fuzz",
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.87"
 license = "MIT OR Apache-2.0"
@@ -31,15 +34,16 @@ categories = [
 ]
 
 [workspace.dependencies]
-sorark-ir = { path = "crates/sorark-ir", version = "0.4.0" }
-sorark-ast = { path = "crates/sorark-ast", version = "0.4.0" }
-sorark-wasm = { path = "crates/sorark-wasm", version = "0.4.0" }
-sorark-diff = { path = "crates/sorark-diff", version = "0.4.0" }
+sorark-ir = { path = "crates/sorark-ir", version = "0.5.0" }
+sorark-ast = { path = "crates/sorark-ast", version = "0.5.0" }
+sorark-wasm = { path = "crates/sorark-wasm", version = "0.5.0" }
+sorark-diff = { path = "crates/sorark-diff", version = "0.5.0" }
+sorark-lsp = { path = "crates/sorark-lsp", version = "0.5.0" }
 
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.154"
 stellar-xdr = { version = "30.0.0", default-features = false, features = [
     "std",
@@ -55,6 +59,7 @@ thiserror = "2.0.21"
 toml = "1.1.8"
 walkdir = "2.5.0"
 wasmparser = "0.263.0"
+tokio = { version = "1.47.0", features = ["macros", "rt"] }
 tempfile = "3.27.0"
 
 [workspace.lints.rust]
@@ -69,3 +74,12 @@ clone_on_copy = "deny"
 needless_collect = "deny"
 manual_ok_or = "deny"
 map_unwrap_or = "deny"
+format_push_string = "deny"
+cloned_instead_of_copied = "deny"
+uninlined_format_args = "deny"
+match_same_arms = "deny"
+implicit_clone = "deny"
+case_sensitive_file_extension_comparisons = "deny"
+semicolon_if_nothing_returned = "deny"
+needless_pass_by_value = "deny"
+struct_excessive_bools = "deny"

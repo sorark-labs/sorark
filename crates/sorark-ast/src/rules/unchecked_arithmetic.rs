@@ -28,7 +28,7 @@ impl AstRule for UncheckedFinancialArithmeticRule {
 
     fn check(&self, ctx: &AstAnalysisContext, _config: &SorarkConfig) -> Vec<Diagnostic> {
         let mut out = Vec::new();
-        for func in ctx.functions.iter().filter(|f| f.is_contract_entrypoint && f.is_pub) {
+        for func in ctx.functions.iter().filter(|f| f.is_contract_entrypoint()) {
             for site in &func.arithmetic_ops {
                 if ctx.is_suppressed(&func.file, site.line, self.id()) {
                     continue;
@@ -68,7 +68,10 @@ mod tests {
 
     #[test]
     fn flags_unchecked_balance_update() {
-        assert_eq!(run("let new_balance: i128 = amount + 1; let _ = new_balance;").len(), 1);
+        assert_eq!(
+            run("let new_balance: i128 = amount + 1; let _ = new_balance;").len(),
+            1
+        );
         assert_eq!(run("let mut total: i128 = 0; total += amount;").len(), 1);
     }
 

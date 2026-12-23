@@ -10,12 +10,25 @@ use std::fmt::Write as _;
 #[must_use]
 pub(super) fn render_wasm_inspection_markdown(report: &WasmInspectionReport) -> String {
     let mut out = String::new();
+    append_md_summary(&mut out, report);
+    append_md_structs(&mut out, &report.module.structs);
+    append_md_unions(&mut out, &report.module.unions);
+    append_md_enums(&mut out, &report.module.enums);
+    append_md_events(&mut out, &report.module.events);
+    append_md_functions(&mut out, &report.module.functions);
+    if !report.diagnostics.is_empty() {
+        out.push('\n');
+        out.push_str(&render_diagnostics_markdown(&report.diagnostics));
+    }
+    out
+}
+
+fn append_md_summary(out: &mut String, report: &WasmInspectionReport) {
     let _ = writeln!(
         out,
         "## SORARK WASM Contract Inspection: `{}`\n",
         report.module.name
     );
-
     out.push_str("### Summary Statistics\n\n");
     out.push_str("| Metric | Value |\n");
     out.push_str("| :--- | :--- |\n");
@@ -90,73 +103,104 @@ pub(super) fn render_wasm_inspection_markdown(report: &WasmInspectionReport) -> 
     if let Some(ref soroban_env) = report.metrics.rs_soroban_env_version {
         let _ = writeln!(out, "| **Soroban Env** | `{soroban_env}` |");
     }
-
-    if !report.module.structs.is_empty() {
-        out.push_str("\n### `#[contracttype]` Named Structs (`ScMap`)\n\n");
-        out.push_str("| Struct | Fields |\n| :--- | :--- |\n");
-        for s in &report.module.structs {
-            let fields: Vec<String> = s
-                .fields
-                .iter()
-                .map(|f| format!("`{}: {}`", f.name, f.ty))
-                .collect();
-            let _ = writeln!(out, "| `{}` | {} |", s.name, fields.join(", "));
-        }
+    if let Some(pre) = report.metrics.pre_release_version {
+        let _ = writeln!(out, "| **Pre-release Version** | `{pre}` |");
     }
-
-    if !report.module.unions.is_empty() {
-        out.push_str("\n### `#[contracttype]` Unions / DataKeys (`ScSpecUdtUnionV0`)\n\n");
-        out.push_str("| Union | Variants |\n| :--- | :--- |\n");
-        for u in &report.module.unions {
-            let cases: Vec<String> = u
-                .cases
-                .iter()
-                .map(|c| format!("`{}`", c.signature()))
-                .collect();
-            let _ = writeln!(out, "| `{}` | {} |", u.name, cases.join(", "));
-        }
+    let _ = writeln!(
+        out,
+        "| **Max Memory Pages** | `{}` |",
+        report
+            .metrics
+            .max_memory_pages
+            .map_or_else(|| "unset".to_string(), |p| p.to_string())
+    );
+    let _ = writeln!(
+        out,
+        "| **Float Instructions** | `{}` |",
+        report.metrics.float_instruction_count
+    );
+    if !report.metrics.panic_string_matches.is_empty() {
+        let _ = writeln!(
+            out,
+            "| **Panic Strings** | `{}` match(es) |",
+            report.metrics.panic_string_matches.len()
+        );
     }
+}
 
-    if !report.module.enums.is_empty() {
-        out.push_str("\n### `#[contracttype]` Integer Enums (`ScSpecUdtEnumV0`)\n\n");
-        out.push_str("| Enum | Variants |\n| :--- | :--- |\n");
-        for e in &report.module.enums {
-            let vars: Vec<String> = e
-                .variants
-                .iter()
-                .map(|v| format!("`{} = {}`", v.name, v.discriminant))
-                .collect();
-            let _ = writeln!(out, "| `{}` | {} |", e.name, vars.join(", "));
-        }
+fn append_md_structs(out: &mut String, structs: &[StructSpec]) {
+    if structs.is_empty() {
+        return;
     }
-
-    if !report.module.events.is_empty() {
-        out.push_str("\n### `#[contractevent]` Events (`ScSpecEventV0`)\n\n");
-        out.push_str("| Event | Signature |\n| :--- | :--- |\n");
-        for ev in &report.module.events {
-            let _ = writeln!(out, "| `{}` | `{}` |", ev.name, ev.signature());
-        }
+    out.push_str("\n### `#[contracttype]` Named Structs (`ScMap`)\n\n");
+    out.push_str("| Struct | Fields |\n| :--- | :--- |\n");
+    for s in structs {
+        let fields: Vec<String> = s
+            .fields
+            .iter()
+            .map(|f| format!("`{}: {}`", f.name, f.ty))
+            .collect();
+        let _ = writeln!(out, "| `{}` | {} |", s.name, fields.join(", "));
     }
+}
 
-    if !report.module.functions.is_empty() {
-        out.push_str("\n### Exported Entrypoints (`ScSpecFunctionV0`)\n\n");
-        out.push_str("| Function | Parameters | Return Type |\n| :--- | :--- | :--- |\n");
-        for f in &report.module.functions {
-            let params = if f.params.is_empty() {
-                "`()`".to_string()
-            } else {
-                format!("`({})`", f.params_signature())
-            };
-            let _ = writeln!(out, "| `{}` | {} | `{}` |", f.name, params, f.return_type);
-        }
+fn append_md_unions(out: &mut String, unions: &[UnionSpec]) {
+    if unions.is_empty() {
+        return;
     }
-
-    if !report.diagnostics.is_empty() {
-        out.push('\n');
-        out.push_str(&render_diagnostics_markdown(&report.diagnostics));
+    out.push_str("\n### `#[contracttype]` Unions / DataKeys (`ScSpecUdtUnionV0`)\n\n");
+    out.push_str("| Union | Variants |\n| :--- | :--- |\n");
+    for u in unions {
+        let cases: Vec<String> = u
+            .cases
+            .iter()
+            .map(|c| format!("`{}`", c.signature()))
+            .collect();
+        let _ = writeln!(out, "| `{}` | {} |", u.name, cases.join(", "));
     }
+}
 
-    out
+fn append_md_enums(out: &mut String, enums: &[EnumSpec]) {
+    if enums.is_empty() {
+        return;
+    }
+    out.push_str("\n### `#[contracttype]` Integer Enums (`ScSpecUdtEnumV0`)\n\n");
+    out.push_str("| Enum | Variants |\n| :--- | :--- |\n");
+    for e in enums {
+        let vars: Vec<String> = e
+            .variants
+            .iter()
+            .map(|v| format!("`{} = {}`", v.name, v.discriminant))
+            .collect();
+        let _ = writeln!(out, "| `{}` | {} |", e.name, vars.join(", "));
+    }
+}
+
+fn append_md_events(out: &mut String, events: &[EventSpec]) {
+    if events.is_empty() {
+        return;
+    }
+    out.push_str("\n### `#[contractevent]` Events (`ScSpecEventV0`)\n\n");
+    out.push_str("| Event | Signature |\n| :--- | :--- |\n");
+    for ev in events {
+        let _ = writeln!(out, "| `{}` | `{}` |", ev.name, ev.signature());
+    }
+}
+
+fn append_md_functions(out: &mut String, functions: &[FunctionSpec]) {
+    if functions.is_empty() {
+        return;
+    }
+    out.push_str("\n### Exported Entrypoints (`ScSpecFunctionV0`)\n\n");
+    out.push_str("| Function | Parameters | Return Type |\n| :--- | :--- | :--- |\n");
+    for f in functions {
+        let params = if f.params.is_empty() {
+            "`()`".to_string()
+        } else {
+            format!("`({})`", f.params_signature())
+        };
+        let _ = writeln!(out, "| `{}` | {} | `{}` |", f.name, params, f.return_type);
+    }
 }
 
 /// Renders a human-readable summary of a [`WasmInspectionReport`].
@@ -173,7 +217,7 @@ pub(super) fn render_wasm_inspection_text(report: &WasmInspectionReport) -> Stri
 
     if !report.diagnostics.is_empty() {
         out.push('\n');
-        out.push_str(&render_diagnostics_text(&report.diagnostics));
+        out.push_str(&render_diagnostics_text(&report.diagnostics, false));
     }
     out
 }
@@ -216,6 +260,29 @@ fn append_header(out: &mut String, report: &WasmInspectionReport) {
     );
     let _ = writeln!(out, "Exports:              {}", report.metrics.export_count);
     let _ = writeln!(out, "Host Imports:         {}", report.metrics.import_count);
+    let _ = writeln!(
+        out,
+        "Max Memory Pages:     {}",
+        report
+            .metrics
+            .max_memory_pages
+            .map_or_else(|| "unset".to_string(), |p| p.to_string())
+    );
+    let _ = writeln!(
+        out,
+        "Float Instructions:   {}",
+        report.metrics.float_instruction_count
+    );
+    if !report.metrics.panic_string_matches.is_empty() {
+        let _ = writeln!(
+            out,
+            "Panic Strings:        {} match(es)",
+            report.metrics.panic_string_matches.len()
+        );
+    }
+    if let Some(pre) = report.metrics.pre_release_version {
+        let _ = writeln!(out, "Pre-release Version:  {pre}");
+    }
     if let Some(ref rustc) = report.metrics.rustc_version {
         let _ = writeln!(out, "Rustc:                {rustc}");
     }

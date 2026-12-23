@@ -19,10 +19,13 @@ pub struct RuleDescriptor {
 /// Complete catalog of built-in SORARK rules across AST, WASM, SEP-41, and Upgrade Diff engines.
 #[must_use]
 pub fn builtin_rule_catalog() -> Vec<RuleDescriptor> {
-    let mut rules = Vec::with_capacity(20);
-    rules.extend(ast_rule_descriptors());
-    rules.extend(wasm_rule_descriptors());
-    rules.extend(diff_rule_descriptors());
+    let ast = ast_rule_descriptors();
+    let wasm = wasm_rule_descriptors();
+    let diff = diff_rule_descriptors();
+    let mut rules = Vec::with_capacity(ast.len() + wasm.len() + diff.len());
+    rules.extend(ast);
+    rules.extend(wasm);
+    rules.extend(diff);
     rules
 }
 
@@ -34,8 +37,9 @@ pub fn find_rule_descriptor(rule_id: &str) -> Option<RuleDescriptor> {
         .find(|r| r.id.eq_ignore_ascii_case(rule_id.trim()))
 }
 
-/// Descriptors for the 13 Pass-2 Rust AST static analysis rules (`ARK-STOR-*`, `ARK-UPG-*`, `ARK-FOOT-*`, `ARK-CRYPTO-*`, `ARK-EVT-*`).
-fn ast_rule_descriptors() -> [RuleDescriptor; 13] {
+/// Descriptors for the Pass-2 Rust AST static analysis rules (`ARK-STOR-*`, `ARK-UPG-001/002`, `ARK-FOOT-*`,
+/// `ARK-INIT-001`, `ARK-AUTH-003`, `ARK-CRYPTO-*`, `ARK-EVT-*`, `ARK-XCALL-*`, `ARK-PANIC-*`, `ARK-ARITH-*`).
+fn ast_rule_descriptors() -> [RuleDescriptor; 17] {
     [
         RuleDescriptor {
             id: "ARK-STOR-001",
@@ -248,11 +252,61 @@ pub enum DataKey {
     env.events().publish((symbol_short!("admin"),), new_admin);
 }"#,
         },
+        RuleDescriptor {
+            id: "ARK-AUTH-003",
+            title: "Unsafe or Non-Conformant Soroban Custom Account __check_auth",
+            category: RuleCategory::UpgradeAuth,
+            default_severity: Severity::Error,
+            description: "Detects Soroban Custom Account contracts defining `__check_auth` that omit cryptographic signature verification (ed25519_verify, secp256r1_verify, secp256k1_recover, bls12_381). An implementation that returns Ok(()) unconditionally allows any caller to impersonate the account.",
+            remediation: "Call at least one Soroban cryptographic primitive—env.crypto().ed25519_verify(...), env.crypto().secp256r1_verify(...), or bls12_381 functions—before returning from __check_auth.",
+            bad_example: r#"fn __check_auth(env: Env, _sig_payload: Hash<32>, _sigs: Val, _auth_contexts: Vec<Context>) -> Result<(), AccError> {
+    // Missing cryptographic verification! Any caller can impersonate this account.
+    Ok(())
+}"#,
+            good_example: r#"fn __check_auth(env: Env, sig_payload: Hash<32>, sigs: Vec<Signature>, _auth_contexts: Vec<Context>) -> Result<(), AccError> {
+    for sig in sigs.iter() {
+        env.crypto().ed25519_verify(&sig.public_key, &sig_payload.into(), &sig.signature);
+    }
+    Ok(())
+}"#,
+        },
+        RuleDescriptor {
+            id: "ARK-XCALL-001",
+            title: "State Mutation After External Contract Call (CEI)",
+            category: RuleCategory::StorageSafety,
+            default_severity: Severity::Warning,
+            description: "Detects storage set, update, or remove operations that run after env.invoke_contract or a *Client method call in the same function. A callee that re-enters the contract observes stale state.",
+            remediation: "Perform all storage writes before making external calls (Checks-Effects-Interactions).",
+            bad_example: r#"env.invoke_contract::<()>(&token, &transfer, args);
+env.storage().persistent().set(&DataKey::Balance(user), &0i128);"#,
+            good_example: r#"env.storage().persistent().set(&DataKey::Balance(user.clone()), &0i128);
+env.invoke_contract::<()>(&token, &transfer, args);"#,
+        },
+        RuleDescriptor {
+            id: "ARK-PANIC-001",
+            title: "Unchecked Unwrap on Storage Get in Entrypoint",
+            category: RuleCategory::StorageSafety,
+            default_severity: Severity::Info,
+            description: "Detects .unwrap() or .expect() chained on env.storage().<tier>().get(...) in public entrypoints. A missing or archived key traps the invocation with an opaque host error.",
+            remediation: "Return a #[contracterror] variant with ok_or(...)?, or supply a default with unwrap_or(...).",
+            bad_example: r#"let balance: i128 = env.storage().persistent().get(&DataKey::Balance(user)).unwrap();"#,
+            good_example: r#"let balance: i128 = env.storage().persistent().get(&DataKey::Balance(user)).ok_or(Error::NotFound)?;"#,
+        },
+        RuleDescriptor {
+            id: "ARK-ARITH-001",
+            title: "Unchecked Arithmetic on 128-bit Financial Value",
+            category: RuleCategory::StorageSafety,
+            default_severity: Severity::Info,
+            description: "Detects unchecked +, -, * (and compound assignments) on i128 or u128 locals in public entrypoints. Overflow traps the invocation with an untyped panic.",
+            remediation: "Use checked_add, checked_sub, or checked_mul and return a #[contracterror] when the result is None.",
+            bad_example: r#"let new_balance: i128 = balance + amount;"#,
+            good_example: r#"let new_balance = balance.checked_add(amount).ok_or(Error::Overflow)?;"#,
+        },
     ]
 }
 
 /// Descriptors for compiled WebAssembly binary resource and SEP-0048/SEP-0041 checks (`ARK-WASM-*`, `ARK-SEP-*`).
-fn wasm_rule_descriptors() -> [RuleDescriptor; 6] {
+fn wasm_rule_descriptors() -> [RuleDescriptor; 8] {
     [
         RuleDescriptor {
             id: "ARK-WASM-001",
@@ -299,11 +353,11 @@ let buf = Bytes::new(&env);"#,
         },
         RuleDescriptor {
             id: "ARK-SEP-041",
-            title: "Missing or Non-Conformant SEP-41 Token Interface Entrypoint",
+            title: "Missing or Non-Conformant SEP-41 Token Interface Entrypoint or Event",
             category: RuleCategory::AbiCompatibility,
             default_severity: Severity::Error,
-            description: "Verifies whether a Soroban token contract (.rs or .wasm) implements all 10 required Stellar SEP-41 TokenInterface methods (allowance, approve, balance, transfer, transfer_from, burn, burn_from, decimals, name, symbol) with exact parameter and return types.",
-            remediation: "Implement `soroban_sdk::token::TokenInterface` on your `#[contractimpl]` struct so all 10 SEP-41 signatures match the standard.",
+            description: "Verifies whether a Soroban token contract (.rs or .wasm) implements all 10 required Stellar SEP-41 TokenInterface methods (allowance, approve, balance, transfer, transfer_from, burn, burn_from, decimals, name, symbol) with exact parameter and return types, and warns when the standard SEP-41 token events (transfer, approve, burn) are neither declared as #[contractevent] structs nor published via env.events().publish(...).",
+            remediation: "Implement `soroban_sdk::token::TokenInterface` on your `#[contractimpl]` struct so all 10 SEP-41 signatures match the standard, and declare `#[contractevent]` structs (or publish `transfer`, `approve`, and `burn` events) so wallets and indexers can track balances and allowances.",
             bad_example: r#"// Non-conformant SEP-41 balance signature (returns u64 instead of i128)
 pub fn balance(env: Env, id: Address) -> u64"#,
             good_example: r#"pub fn balance(env: Env, id: Address) -> i128 {
@@ -321,6 +375,16 @@ pub fn balance(env: Env, id: Address) -> u64"#,
             good_example: "strip = \"symbols\"",
         },
         RuleDescriptor {
+            id: "ARK-WASM-005",
+            title: "Host-Function Import Budget Exceeded",
+            category: RuleCategory::ResourceBudget,
+            default_severity: Severity::Warning,
+            description: "Flags compiled Soroban WASM binaries that import more host functions than the configured budget (default: 128). An unusually high import count can indicate undocumented host API usage, excessive SDK dependencies, or generated glue code that should be stripped.",
+            remediation: "Review host-function imports and remove unused soroban-sdk feature flags. Adjust `wasm_max_host_imports` in `sorark.toml` if the higher count is intentional.",
+            bad_example: "# Cargo.toml with every soroban-sdk feature enabled pulls in 150+ host imports\nsoroban-sdk = { version = \"*\", features = [\"testutils\", \"alloc\"] }",
+            good_example: "# Use only the features your contract needs\nsoroban-sdk = { version = \"*\" }",
+        },
+        RuleDescriptor {
             id: "ARK-SEP-040",
             title: "Missing or Non-Conformant SEP-40 Price Feed Entrypoint",
             category: RuleCategory::AbiCompatibility,
@@ -330,10 +394,20 @@ pub fn balance(env: Env, id: Address) -> u64"#,
             bad_example: "pub fn price(env: Env, asset: Asset) -> i128",
             good_example: "pub fn price(env: Env, asset: Asset) -> (i128, u64)",
         },
+        RuleDescriptor {
+            id: "ARK-SEP-050",
+            title: "Missing or Non-Conformant SEP-50 NFT Interface Entrypoint",
+            category: RuleCategory::AbiCompatibility,
+            default_severity: Severity::Error,
+            description: "Verifies whether a Soroban NFT contract (.rs or .wasm) implements all 11 required Stellar SEP-50 NftInterface methods (name, symbol, total_supply, token_uri, balance_of, owner_of, approve, get_approved, set_approval_for_all, is_approved_for_all, transfer_from) with exact parameter and return types.",
+            remediation: "Implement the SEP-50 NftInterface on your `#[contractimpl]` struct so all 11 SEP-50 signatures match the standard.",
+            bad_example: "pub fn balance_of(env: Env, owner: Address) -> i128  // wrong: should return u64",
+            good_example: "pub fn balance_of(env: Env, owner: Address) -> u64 { ... }",
+        },
     ]
 }
 
-/// Descriptors for the 7 upgrade storage-layout, constructor, event, and ABI compatibility rules (`ARK-DIFF-*`, `ARK-UPG-003`).
+/// Descriptors for the `v1` -> `v2` upgrade compatibility rules (`ARK-DIFF-*`, `ARK-UPG-003`).
 fn diff_rule_descriptors() -> [RuleDescriptor; 8] {
     [
         RuleDescriptor {
@@ -341,7 +415,7 @@ fn diff_rule_descriptors() -> [RuleDescriptor; 8] {
             title: "Incompatible #[contracttype] Struct Storage Layout Mutation",
             category: RuleCategory::StorageCompatibility,
             default_severity: Severity::Error,
-            description: "Detects removed fields, renamed ScMap field keys, changed field types, or reordered positional tuple struct fields between v1 and v2 that corrupt existing on-chain ledger entries.",
+            description: "Detects removed, renamed, or added ScMap fields, changed field types, named structs converted to tuple structs, and tuple structs with a changed element count or positional element type between v1 and v2 that corrupt existing on-chain ledger entries.",
             remediation: "Keep existing #[contracttype] struct fields immutable across in-place upgrades, or introduce a versioned DataKey enum variant (e.g., StateV2) with an explicit migration routine.",
             bad_example: r#"// v1: pub struct Position { pub collateral: i128 }
 // v2: renaming `collateral` to `locked_collateral` breaks ScMap deserialization!
@@ -464,38 +538,6 @@ pub struct DepositEvent {
 pub fn __constructor(env: Env, admin: Address, fee_recipient: Address)"#,
             good_example: r#"pub fn __constructor(env: Env, admin: Address, fee_recipient: Address) { /* ... */ }
 pub fn migrate(env: Env, fee_recipient: Address) { /* initialize v2 state */ }"#,
-        },
-        RuleDescriptor {
-            id: "ARK-XCALL-001",
-            title: "State Mutation After External Contract Call (CEI)",
-            category: RuleCategory::StorageSafety,
-            default_severity: Severity::Warning,
-            description: "Detects storage set, update, or remove operations that run after env.invoke_contract or a *Client method call in the same function. A callee that re-enters the contract observes stale state.",
-            remediation: "Perform all storage writes before making external calls (Checks-Effects-Interactions).",
-            bad_example: r#"env.invoke_contract::<()>(&token, &transfer, args);
-env.storage().persistent().set(&DataKey::Balance(user), &0i128);"#,
-            good_example: r#"env.storage().persistent().set(&DataKey::Balance(user.clone()), &0i128);
-env.invoke_contract::<()>(&token, &transfer, args);"#,
-        },
-        RuleDescriptor {
-            id: "ARK-PANIC-001",
-            title: "Unchecked Unwrap on Storage Get in Entrypoint",
-            category: RuleCategory::StorageSafety,
-            default_severity: Severity::Info,
-            description: "Detects .unwrap() or .expect() chained on env.storage().<tier>().get(...) in public entrypoints. A missing or archived key traps the invocation with an opaque host error.",
-            remediation: "Return a #[contracterror] variant with ok_or(...)?, or supply a default with unwrap_or(...).",
-            bad_example: r#"let balance: i128 = env.storage().persistent().get(&DataKey::Balance(user)).unwrap();"#,
-            good_example: r#"let balance: i128 = env.storage().persistent().get(&DataKey::Balance(user)).ok_or(Error::NotFound)?;"#,
-        },
-        RuleDescriptor {
-            id: "ARK-ARITH-001",
-            title: "Unchecked Arithmetic on 128-bit Financial Value",
-            category: RuleCategory::StorageSafety,
-            default_severity: Severity::Info,
-            description: "Detects unchecked +, -, * (and compound assignments) on i128 or u128 locals in public entrypoints. Overflow traps the invocation with an untyped panic.",
-            remediation: "Use checked_add, checked_sub, or checked_mul and return a #[contracterror] when the result is None.",
-            bad_example: r#"let new_balance: i128 = balance + amount;"#,
-            good_example: r#"let new_balance = balance.checked_add(amount).ok_or(Error::Overflow)?;"#,
         },
     ]
 }

@@ -11,36 +11,47 @@
 //! - [`UnprotectedWasmUpgradeRule`] (`ARK-UPG-001`)
 //! - [`MissingUpgradeMechanismRule`] (`ARK-UPG-002`)
 //! - [`UnprotectedInitializeRule`] (`ARK-INIT-001`)
+//! - [`CustomAccountCheckAuthRule`] (`ARK-AUTH-003`)
+//! - [`WeakLedgerRandomnessRule`] (`ARK-CRYPTO-001`)
+//! - [`MissingPrivilegedEventRule`] (`ARK-EVT-001`)
+//! - [`StateMutationAfterExternalCallRule`] (`ARK-XCALL-001`)
+//! - [`StorageGetUnwrapRule`] (`ARK-PANIC-001`)
+//! - [`UncheckedFinancialArithmeticRule`] (`ARK-ARITH-001`)
+//! - [`LargeFixedStructFootprintRule`] (`ARK-FOOT-001`)
 
+mod custom_account_auth;
+mod auth_ordering;
+mod external_call_order;
 mod invalid_ttl_bounds;
 mod loop_storage;
 mod missing_privileged_event;
 mod missing_ttl;
 mod missing_upgrade;
 mod redundant_has;
+mod storage_unwrap;
 mod struct_footprint;
 mod symbol_length;
 mod temp_critical_state;
-mod auth_ordering;
-mod external_call_order;
-mod storage_unwrap;
 mod unbounded_instance;
+mod unchecked_arithmetic;
 mod unprotected_init;
 mod unprotected_upgrade;
 mod weak_randomness;
 
+pub use custom_account_auth::CustomAccountCheckAuthRule;
+pub use external_call_order::StateMutationAfterExternalCallRule;
 pub use invalid_ttl_bounds::InvalidTtlBoundsRule;
 pub use loop_storage::LoopStorageAccessRule;
 pub use missing_privileged_event::MissingPrivilegedEventRule;
 pub use missing_ttl::MissingExtendTtlRule;
 pub use missing_upgrade::MissingUpgradeMechanismRule;
 pub use redundant_has::RedundantHasBeforeGetRule;
+pub use storage_unwrap::StorageGetUnwrapRule;
 pub use struct_footprint::LargeFixedStructFootprintRule;
 pub use symbol_length::InvalidSymbolLiteralRule;
 pub use temp_critical_state::CriticalStateInTempStorageRule;
-pub use external_call_order::StateMutationAfterExternalCallRule;
-pub use storage_unwrap::StorageGetUnwrapRule;
 pub use unbounded_instance::UnboundedInstanceStorageRule;
+pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 pub use unprotected_init::UnprotectedInitializeRule;
 pub use unprotected_upgrade::UnprotectedWasmUpgradeRule;
 pub use weak_randomness::WeakLedgerRandomnessRule;
@@ -80,8 +91,12 @@ pub fn default_ast_rules() -> Vec<Box<dyn AstRule>> {
         Box::new(MissingUpgradeMechanismRule),
         Box::new(LargeFixedStructFootprintRule),
         Box::new(UnprotectedInitializeRule),
+        Box::new(CustomAccountCheckAuthRule),
         Box::new(WeakLedgerRandomnessRule),
         Box::new(MissingPrivilegedEventRule),
+        Box::new(StateMutationAfterExternalCallRule),
+        Box::new(StorageGetUnwrapRule),
+        Box::new(UncheckedFinancialArithmeticRule),
     ]
 }
 

@@ -27,7 +27,7 @@ impl AstRule for StorageGetUnwrapRule {
 
     fn check(&self, ctx: &AstAnalysisContext, _config: &SorarkConfig) -> Vec<Diagnostic> {
         let mut out = Vec::new();
-        for func in ctx.functions.iter().filter(|f| f.is_contract_entrypoint && f.is_pub) {
+        for func in ctx.functions.iter().filter(|f| f.is_contract_entrypoint()) {
             for site in &func.storage_unwraps {
                 if ctx.is_suppressed(&func.file, site.line, self.id()) {
                     continue;
@@ -67,14 +67,26 @@ mod tests {
 
     #[test]
     fn flags_unwrap_and_expect_on_storage_get() {
-        assert_eq!(run("env.storage().persistent().get(&DataKey::Balance(user)).unwrap()").len(), 1);
-        assert_eq!(run("env.storage().instance().get::<_, i128>(&DataKey::Balance(user)).expect(\"x\")").len(), 1);
+        assert_eq!(
+            run("env.storage().persistent().get(&DataKey::Balance(user)).unwrap()").len(),
+            1
+        );
+        assert_eq!(
+            run("env.storage().instance().get::<_, i128>(&DataKey::Balance(user)).expect(\"x\")")
+                .len(),
+            1
+        );
     }
 
     #[test]
     fn allows_safe_alternatives() {
-        assert!(run("env.storage().persistent().get(&DataKey::Balance(user)).unwrap_or(0)").is_empty());
-        assert!(run("env.storage().persistent().get(&DataKey::Balance(user)).unwrap_or_default()").is_empty());
+        assert!(
+            run("env.storage().persistent().get(&DataKey::Balance(user)).unwrap_or(0)").is_empty()
+        );
+        assert!(
+            run("env.storage().persistent().get(&DataKey::Balance(user)).unwrap_or_default()")
+                .is_empty()
+        );
         assert!(run("if let Some(v) = env.storage().persistent().get::<_, i128>(&DataKey::Balance(user)) { v } else { 0 }").is_empty());
     }
 }

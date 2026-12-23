@@ -1,0 +1,21 @@
+[package]
+name = "sorark-wasm-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sorark-wasm = { path = ".." }
+sorark-ir = { path = "../../sorark-ir" }
+
+[[bin]]
+name = "parse_wasm_bytes"
+path = "fuzz_targets/parse_wasm_bytes.rs"
+test = false
+doc = false

@@ -4,7 +4,7 @@ This document records the results of running **SORARK** (`sorark v0.4.0`) agains
 
 ---
 
-## 1. Executive Summary
+## 1. Executive Summary of this project
 
 - **Total Contracts Analyzed:** `36` official Soroban smart contract workspaces (`stellar/soroban-examples`)
 - **Total Wall-Clock Analysis Time:** `1.04 seconds` across all 36 workspaces (**median `17.6 ms` per contract**)

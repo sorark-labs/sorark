@@ -18,6 +18,7 @@ const CRITICAL_KEY_PATTERNS: &[&str] = &[
     "total_supply",
     "guardian",
     "governance",
+    "council",
     "treasury",
     "initialized",
 ];

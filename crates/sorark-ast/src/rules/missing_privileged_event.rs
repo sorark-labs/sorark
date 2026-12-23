@@ -1,7 +1,7 @@
 //! `ARK-EVT-001`: Missing contract event on privileged state transitions.
 
 use super::AstRule;
-use crate::parser::{AstAnalysisContext, StorageOpKind};
+use crate::parser::AstAnalysisContext;
 use sorark_ir::{Confidence, Diagnostic, RuleCategory, Severity, SorarkConfig, SourceSpan};
 
 const PRIVILEGED_NAMES: &[&str] = &[
@@ -36,13 +36,13 @@ impl AstRule for MissingPrivilegedEventRule {
     fn check(&self, ctx: &AstAnalysisContext, _config: &SorarkConfig) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         for func in &ctx.functions {
-            if !func.is_contract_entrypoint || !func.is_pub {
+            if !func.is_contract_entrypoint() {
                 continue;
             }
             if !PRIVILEGED_NAMES.iter().any(|p| func.name.contains(p)) {
                 continue;
             }
-            let mutates = func.storage_ops.iter().any(|op| op.kind == StorageOpKind::Write)
+            let mutates = func.storage_ops.iter().any(|op| op.kind.is_mutation())
                 || !func.wasm_upgrade_calls.is_empty();
             if !mutates
                 || ctx.function_publishes_event(func)

@@ -112,6 +112,16 @@ pub enum RuleCategory {
 }
 
 impl RuleCategory {
+    /// Every rule category, in catalog order.
+    pub const ALL: [Self; 6] = [
+        Self::StorageSafety,
+        Self::StateArchival,
+        Self::UpgradeAuth,
+        Self::StorageCompatibility,
+        Self::AbiCompatibility,
+        Self::ResourceBudget,
+    ];
+
     /// Returns the kebab-case identifier for this rule category.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -126,8 +136,53 @@ impl RuleCategory {
     }
 }
 
+impl FromStr for RuleCategory {
+    type Err = String;
+
+    /// Parses a kebab-case category identifier (`storage-safety`, `state-archival`, ...),
+    /// ignoring case and surrounding whitespace; underscores are accepted in place of hyphens.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let normalized = s.trim().to_ascii_lowercase().replace('_', "-");
+        Self::ALL
+            .into_iter()
+            .find(|category| category.as_str() == normalized)
+            .ok_or_else(|| {
+                let valid = Self::ALL.map(Self::as_str);
+                format!(
+                    "Invalid rule category `{s}` (expected one of: {})",
+                    valid.join(", ")
+                )
+            })
+    }
+}
+
 impl fmt::Display for RuleCategory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RuleCategory;
+
+    #[test]
+    fn rule_category_round_trips_through_from_str() {
+        for category in RuleCategory::ALL {
+            assert_eq!(category.as_str().parse::<RuleCategory>(), Ok(category));
+        }
+        assert_eq!(
+            " State_Archival ".parse::<RuleCategory>(),
+            Ok(RuleCategory::StateArchival)
+        );
+    }
+
+    #[test]
+    fn invalid_rule_category_lists_valid_values() {
+        let err = "storage".parse::<RuleCategory>().unwrap_err();
+        assert!(err.contains("`storage`"), "{err}");
+        for category in RuleCategory::ALL {
+            assert!(err.contains(category.as_str()), "{err}");
+        }
     }
 }

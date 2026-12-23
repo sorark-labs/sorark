@@ -58,6 +58,9 @@ pub struct SorarkConfig {
     pub wasm_max_initial_memory_pages: u64,
     /// Maximum recommended exported WASM symbol count (default: 64).
     pub wasm_max_exports: usize,
+    /// Maximum recommended number of host-function imports (default: 128).
+    /// Exceeding this budget is flagged as `ARK-WASM-005`.
+    pub wasm_max_host_imports: usize,
     /// Serialized XDR byte size threshold for a fixed-size `#[contracttype]` struct/tuple
     /// above which `ARK-FOOT-001` emits a warning (default: `4096` bytes / 4 KiB).
     pub struct_warn_xdr_bytes: usize,
@@ -81,6 +84,7 @@ impl Default for SorarkConfig {
             wasm_max_bytes: MAINNET_LEDGER_ENTRY_MAX_BYTES,
             wasm_max_initial_memory_pages: 16,
             wasm_max_exports: 64,
+            wasm_max_host_imports: 128,
             struct_warn_xdr_bytes: 4096,
             disabled_rules: Vec::new(),
             exclude_paths: vec!["target".to_string(), ".git".to_string()],

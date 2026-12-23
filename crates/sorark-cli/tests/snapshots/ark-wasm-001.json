@@ -1,0 +1,53 @@
+[
+  {
+    "category": "resource_budget",
+    "confidence": "high",
+    "contract_item": null,
+    "help": "Compile the contract using `soroban-sdk` on target `wasm32-unknown-unknown` or `wasm32v1-none`.",
+    "message": "WASM binary `tiny.wasm` does not contain a `contractenvmetav0` section declaring its target Soroban host protocol version.",
+    "rule_id": "ARK-WASM-001",
+    "severity": "warning",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "tiny.wasm",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing SEP-0048 `contractenvmetav0` Custom Section"
+  },
+  {
+    "category": "resource_budget",
+    "confidence": "high",
+    "contract_item": null,
+    "help": "Ensure the contract uses `#[contract]` and `#[contractimpl]` from `soroban-sdk` and is compiled without stripping custom sections.",
+    "message": "WASM binary `tiny.wasm` does not contain a `contractspecv0` section. Stellar SDKs, explorers, and upgrade compatibility checkers cannot inspect its interface.",
+    "rule_id": "ARK-WASM-001",
+    "severity": "warning",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "tiny.wasm",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "Missing SEP-0048 `contractspecv0` Custom Section"
+  },
+  {
+    "category": "resource_budget",
+    "confidence": "high",
+    "contract_item": null,
+    "help": "Configure `[profile.release]` with `opt-level = \"z\"`, `lto = true`, `codegen-units = 1`, `strip = \"symbols\"` and build via `stellar contract build`.",
+    "message": "Compiled contract `tiny.wasm` is 8 bytes (0.0 KiB), exceeding the Stellar Mainnet ledger entry maximum of 1 bytes (64.0 KiB).",
+    "rule_id": "ARK-WASM-001",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "tiny.wasm",
+      "line": 1,
+      "snippet": null
+    },
+    "title": "WASM Binary Exceeds Stellar Ledger Entry Size Limit"
+  }
+]

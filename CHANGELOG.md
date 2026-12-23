@@ -5,6 +5,31 @@ All notable changes to **SORARK** (`sorark`) will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-22
+
+### Added
+- **13 New Analysis Rules (33 Built-In Rules Total):**
+  - **AST Security Rules (`sorark-ast`):** `ARK-INIT-001` (unprotected re-initialization), `ARK-AUTH-003` (Custom Account `__check_auth` arity & cryptographic verification), `ARK-XCALL-001` (state mutation after external contract call / CEI violation), `ARK-PANIC-001` (unchecked `.unwrap()`/`.expect()` on storage `.get()`), `ARK-ARITH-001` (unchecked 128-bit financial arithmetic), `ARK-CRYPTO-001` (predictable randomness from ledger timestamp/sequence), and `ARK-EVT-001` (missing audit events on privileged state transitions).
+  - **Deep WASM Resource & Hygiene Checks (`sorark-wasm`):** `ARK-WASM-003` (IEEE-754 floating-point opcodes), `ARK-WASM-004` (unstripped Rust panic/debug strings in data segments), and `ARK-WASM-005` (host-function import budget via `wasm_max_host_imports`).
+  - **SEP Conformance Suites (`sorark-ir` & `sorark-cli`):** `ARK-SEP-040` (`--sep40` Price Feed Oracle conformance + `examples/sep40-oracle`), `ARK-SEP-050` (`--sep050` NFT interface conformance), and standard `transfer`/`approve`/`burn` event verification in `ARK-SEP-041`.
+  - **Upgrade Authorization Regression (`sorark-diff`):** `ARK-DIFF-007` detects entrypoints that lose `require_auth()` between `v1` and `v2`.
+- **On-Chain Soroban RPC Diffing (`sorark diff --old-contract <C...> --network <testnet|mainnet|futurenet>`):** Fetches live deployed contract WASM bytecode via Soroban RPC `getLedgerEntries` (with custom `--rpc-url` override) and diffs it directly against local `v2` source or `.wasm`.
+- **Editor & IDE Ecosystem:**
+  - **`sorark-lsp` (`crates/sorark-lsp`):** Language Server Protocol daemon over stdio publishing real-time diagnostics plus `QuickFix` code-action support in `sorark-ir` (`extend_ttl` insertion and `// sorark-ignore:` suppression).
+  - **VS Code Extension (`editors/vscode/`):** Lint-on-save Problems panel integration, workspace lint command, WASM inspection webview, and `sorark.toml` JSON Schema linkage.
+  - **`sorark.toml` JSON Schema (`schemas/sorark.toml.json`):** Machine-readable configuration schema for editor autocomplete and validation.
+  - **Pre-Commit Hook (`.pre-commit-hooks.yaml`):** Ready-to-use `sorark-lint` hook definition.
+- **CLI Ergonomics & Output Formats (`sorark-cli`):**
+  - `--format gitlab` (GitLab Code Quality JSON), `--output` / `-o <PATH>`, ANSI colored text diagnostics with `--no-color` and `NO_COLOR` support, `sorark rules --category <CATEGORY>`, `sorark init --profile balanced|strict`, `--fail-on-severity <info|warning|error>`, `--exclude <PATTERN>`, and `--suggest-patch` scaffolding for `ARK-UPG-001`.
+- **Fuzzing & Rule Reference Documentation:**
+  - Added libFuzzer targets in `crates/sorark-ast/fuzz` and `crates/sorark-wasm/fuzz` (smoke-tested in CI) and rule reference pages under `docs/rules/`.
+
+### Fixed
+- Respected `fail_on_warnings = true` from `sorark.toml` when `--fail-on-severity` and `--deny-warnings` are unset, while preserving explicit CLI flag precedence (`#42`).
+- Added `"council"` to `ARK-STOR-003` sensitive key patterns and fixed the `" council"` typo in `README.md` (`#68`).
+- Fixed SEP-0023 contract StrKey version byte (`2 << 3`), base32 trailing-bit flush, and base64 1-byte padding decode in `crates/sorark-cli/src/rpc.rs`.
+- Bounded `stellar-xdr` decode depth and length limits in `sorark-wasm` to harden against malformed/fuzzed `.wasm` binaries, and guarded non-zero `sorark` exit codes in `action.yml`.
+
 ## [0.4.0] - 2026-11-24
 
 ### Added

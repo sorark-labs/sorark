@@ -1,0 +1,36 @@
+[
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "VaultError::Unauthorized",
+    "help": "Keep existing `#[contracterror]` variants and numeric codes stable across releases.",
+    "message": "Contract error variant `VaultError::Unauthorized` (code `1`) was removed in v2.",
+    "rule_id": "ARK-DIFF-004",
+    "severity": "warning",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "examples/upgrade-v2-broken/src/lib.rs",
+      "line": 19,
+      "snippet": null
+    },
+    "title": "Mutated #[contracterror] Error Code Mapping"
+  },
+  {
+    "category": "abi_compatibility",
+    "confidence": "high",
+    "contract_item": "VaultError::InsufficientShares",
+    "help": "Preserve explicit integer codes on `#[contracterror]` variants.",
+    "message": "Contract error `VaultError::InsufficientShares` changed numeric error code from `2` in v1 to `1` in v2.",
+    "rule_id": "ARK-DIFF-004",
+    "severity": "warning",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "examples/upgrade-v2-broken/src/lib.rs",
+      "line": 21,
+      "snippet": null
+    },
+    "title": "Mutated #[contracterror] Error Code Mapping"
+  }
+]

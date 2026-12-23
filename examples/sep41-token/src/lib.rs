@@ -10,7 +10,7 @@
 #![no_std]
 
 use soroban_sdk::{
-    Address, BytesN, Env, String, contract, contracterror, contractimpl, contracttype,
+    Address, BytesN, Env, String, contract, contracterror, contractevent, contractimpl, contracttype,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -48,6 +48,35 @@ pub enum TokenError {
     InsufficientBalance = 3,
     InsufficientAllowance = 4,
     InvalidExpirationLedger = 5,
+}
+
+/// Standard SEP-41 `Transfer` event emitted when tokens move between accounts.
+#[contractevent]
+pub struct Transfer {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub to: Address,
+    pub amount: i128,
+}
+
+/// Standard SEP-41 `Approve` event emitted when an allowance is set.
+#[contractevent]
+pub struct Approve {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub spender: Address,
+    pub amount: i128,
+    pub expiration_ledger: u32,
+}
+
+/// Standard SEP-41 `Burn` event emitted when tokens are destroyed.
+#[contractevent]
+pub struct Burn {
+    #[topic]
+    pub from: Address,
+    pub amount: i128,
 }
 
 #[contract]

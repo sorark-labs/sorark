@@ -64,7 +64,6 @@ fn convert_spec_event(path_label: &str, ev: &ScSpecEventV0) -> EventSpec {
         params,
         file: Some(path_label.to_string()),
         line: None,
-        requires_auth: None,
     }
 }
 
@@ -90,6 +89,7 @@ fn convert_spec_function(path_label: &str, f: &ScSpecFunctionV0) -> FunctionSpec
         return_type,
         file: Some(path_label.to_string()),
         line: None,
+        requires_auth: None,
     }
 }
 

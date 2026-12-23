@@ -1,60 +1,86 @@
-//! Stellar SEP-0040 price-feed oracle conformance checker.
+//! Stellar SEP-0040 Price Feed Oracle Conformance Checker (`ARK-SEP-040`).
+
+use super::sep_conformance::{SepEntrypoint, SepInterfaceSpec, check_sep_interface};
 use super::{ContractModule, TypeRef};
 use crate::config::SorarkConfig;
-use crate::diagnostic::{Confidence, Diagnostic, RuleCategory, Severity, SourceSpan};
+use crate::diagnostic::Diagnostic;
 
+/// Rule ID for SEP-40 price feed oracle conformance.
+pub const SEP40_RULE_ID: &str = "ARK-SEP-040";
+
+/// Returns the declarative SEP-40 price feed oracle interface specification.
+#[must_use]
+pub fn sep40_interface() -> SepInterfaceSpec {
+    let price_ret = || TypeRef::Tuple(vec![TypeRef::I128, TypeRef::U64]);
+    SepInterfaceSpec {
+        rule_id: SEP40_RULE_ID,
+        title: "Missing or Non-Conformant SEP-40 Price Feed Entrypoint",
+        standard: "SEP-40",
+        kind: "price feed",
+        missing_hint: None,
+        entrypoints: vec![
+            SepEntrypoint::new("base", vec![], TypeRef::String),
+            SepEntrypoint::new("assets", vec![], TypeRef::Vec(Box::new(TypeRef::String))),
+            SepEntrypoint::new("decimals", vec![], TypeRef::U32),
+            SepEntrypoint::new("resolution", vec![], TypeRef::U32),
+            SepEntrypoint::new("price", vec![("asset", TypeRef::String)], price_ret()),
+            SepEntrypoint::new("lastprice", vec![("asset", TypeRef::String)], price_ret()),
+        ],
+    }
+}
+
+/// Checks a [`ContractModule`] against the Stellar SEP-40 price feed oracle interface.
+#[must_use]
 pub fn check_sep40_conformance(module: &ContractModule, config: &SorarkConfig) -> Vec<Diagnostic> {
-    if !config.is_rule_enabled("ARK-SEP-040") {
+    if !config.is_rule_enabled(SEP40_RULE_ID) {
         return Vec::new();
     }
-    let required = [
-        ("base", vec![TypeRef::String], TypeRef::Void),
-        ("assets", vec![], TypeRef::Vec(Box::new(TypeRef::String))),
-        ("decimals", vec![], TypeRef::U32),
-        ("resolution", vec![], TypeRef::U32),
-        (
-            "price",
-            vec![TypeRef::String],
-            TypeRef::Tuple(vec![TypeRef::I128, TypeRef::U64]),
-        ),
-        (
-            "lastprice",
-            vec![TypeRef::String],
-            TypeRef::Tuple(vec![TypeRef::I128, TypeRef::U64]),
-        ),
-    ];
-    let mut out = Vec::new();
-    for (name, params, ret) in required {
-        let Some(actual) = module.find_function(name) else {
-            out.push(Diagnostic::builder("ARK-SEP-040", "Missing or Non-Conformant SEP-40 Price Feed Entrypoint", RuleCategory::AbiCompatibility, Severity::Error)
-                .confidence(Confidence::High).message(format!("Contract `{}` is missing SEP-40 entrypoint `{name}`.", module.name))
-                .help("Implement the SEP-0040 oracle interface with the exact parameter and return types.")
-                .span(SourceSpan::new(module.origin.path(), 1, 1)).contract_item(name).build());
-            continue;
-        };
-        let actual_params: Vec<_> = actual.params.iter().map(|p| &p.ty).collect();
-        if actual_params != params.iter().collect::<Vec<_>>() || actual.return_type != ret {
-            out.push(
-                Diagnostic::builder(
-                    "ARK-SEP-040",
-                    "Missing or Non-Conformant SEP-40 Price Feed Entrypoint",
-                    RuleCategory::AbiCompatibility,
-                    Severity::Error,
-                )
-                .confidence(Confidence::High)
-                .message(format!(
-                    "Entrypoint `{name}` has a non-conformant SEP-40 signature."
-                ))
-                .help("Match the exact SEP-0040 signature for this entrypoint.")
-                .maybe_span(SourceSpan::from_optional_file(
-                    actual.file.as_deref(),
-                    actual.line,
-                ))
-                .contract_item(name)
-                .build(),
-            );
-        }
-    }
+    let mut out = check_sep_interface(module, &sep40_interface());
     config.apply_severity_overrides(&mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{FunctionParamSpec, FunctionSpec, SourceOrigin};
+
+    fn func(name: &str, params: Vec<TypeRef>, ret: TypeRef) -> FunctionSpec {
+        FunctionSpec {
+            name: name.to_string(),
+            params: params
+                .into_iter()
+                .enumerate()
+                .map(|(i, ty)| FunctionParamSpec {
+                    name: format!("p{i}"),
+                    ty,
+                })
+                .collect(),
+            return_type: ret,
+            file: None,
+            line: None,
+            requires_auth: None,
+        }
+    }
+
+    #[test]
+    fn conformant_oracle_produces_no_diagnostics() {
+        let mut module = ContractModule::new(
+            "oracle",
+            SourceOrigin::RustSource {
+                path: "src/lib.rs".to_string(),
+            },
+        );
+        let price = || TypeRef::Tuple(vec![TypeRef::I128, TypeRef::U64]);
+        module.functions = vec![
+            func("base", vec![], TypeRef::String),
+            func("assets", vec![], TypeRef::Vec(Box::new(TypeRef::String))),
+            func("decimals", vec![], TypeRef::U32),
+            func("resolution", vec![], TypeRef::U32),
+            func("price", vec![TypeRef::String], price()),
+            func("lastprice", vec![TypeRef::String], price()),
+        ];
+        let diags = check_sep40_conformance(&module, &SorarkConfig::default());
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
+    }
 }

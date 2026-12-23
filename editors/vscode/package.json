@@ -1,0 +1,80 @@
+{
+  "name": "sorark",
+  "displayName": "SORARK — Soroban Static Analysis",
+  "description": "Soroban smart contract linting, storage-layout diff, and WASM inspection for VS Code.",
+  "version": "0.1.0",
+  "publisher": "sorark-labs",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sorark-labs/sorark"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "stellar",
+    "soroban",
+    "rust",
+    "smart-contract",
+    "linter"
+  ],
+  "activationEvents": [
+    "onLanguage:rust",
+    "workspaceContains:**/sorark.toml"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "sorark.runLint",
+        "title": "SORARK: Run Lint on Workspace"
+      },
+      {
+        "command": "sorark.runInspect",
+        "title": "SORARK: Inspect WASM Binary"
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "sorark.toml",
+        "url": "https://raw.githubusercontent.com/sorark-labs/sorark/main/schemas/sorark.toml.json"
+      }
+    ],
+    "configuration": {
+      "title": "SORARK",
+      "properties": {
+        "sorark.binaryPath": {
+          "type": "string",
+          "default": "sorark",
+          "description": "Path to the sorark binary. Defaults to sorark on PATH."
+        },
+        "sorark.lintOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically run sorark lint when a Rust file is saved."
+        },
+        "sorark.minSeverity": {
+          "type": "string",
+          "enum": ["info", "warning", "error"],
+          "default": "info",
+          "description": "Minimum severity level to display in the Problems panel."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.90.0",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.5.0"
+  }
+}

@@ -1,0 +1,19 @@
+[
+  {
+    "category": "storage_compatibility",
+    "confidence": "high",
+    "contract_item": "State.count",
+    "help": "Restore `State.count` to `u32` or migrate storage entries via a versioned `DataKey`.",
+    "message": "Field `State.count` changed type from `u32` in v1 to `u64` in v2. Deserializing existing `ScMap` ledger entries will trap due to `ScVal` type mismatch.",
+    "rule_id": "ARK-DIFF-001",
+    "severity": "error",
+    "span": {
+      "column": 1,
+      "end_line": null,
+      "file": "lib.rs",
+      "line": 6,
+      "snippet": null
+    },
+    "title": "Incompatible #[contracttype] Struct Storage Layout Mutation"
+  }
+]

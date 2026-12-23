@@ -5,17 +5,45 @@ use crate::format::{
     OutputFormat, render_diagnostics, render_rule_catalog, render_rule_explanation,
     render_wasm_inspection,
 };
+use crate::git_rev::load_contract_module_from_git_rev;
+use crate::rpc;
 use anyhow::{Context, Result, bail};
-use sorark_ast::scan_rust_path;
+use sorark_ast::{AstEngineError, scan_rust_path};
 use sorark_diff::compare_contract_modules;
 use sorark_ir::{
-    ContractModule, Diagnostic, Severity, SorarkConfig, builtin_rule_catalog,
-    check_sep40_conformance, check_sep41_conformance, find_rule_descriptor,
+    ContractModule, Diagnostic, RuleCategory, Severity, SorarkConfig, builtin_rule_catalog,
+    check_sep40_conformance, check_sep41_conformance, check_sep050_conformance,
+    find_rule_descriptor, render_suggested_patches,
 };
-use sorark_wasm::inspect_wasm_file;
-use std::fmt::Write as _;
+use sorark_wasm::{inspect_wasm_bytes, inspect_wasm_file};
+use std::io::IsTerminal as _;
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
+
+/// Stellar SEP interface conformance suites enabled on a `sorark lint` invocation.
+#[derive(Debug, Clone, Copy, Default)]
+struct SepChecks {
+    sep40: bool,
+    sep41: bool,
+    sep050: bool,
+}
+
+impl SepChecks {
+    /// Runs every enabled SEP conformance checker against `module`.
+    fn run(self, module: &ContractModule, config: &SorarkConfig) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        if self.sep41 {
+            out.extend(check_sep41_conformance(module, config));
+        }
+        if self.sep40 {
+            out.extend(check_sep40_conformance(module, config));
+        }
+        if self.sep050 {
+            out.extend(check_sep050_conformance(module, config));
+        }
+        out
+    }
+}
 
 /// Options passed to `sorark lint`.
 struct LintOptions<'a> {
@@ -23,49 +51,51 @@ struct LintOptions<'a> {
     format: OutputFormat,
     rule_filter: Option<&'a str>,
     min_severity: Option<Severity>,
-    verify_sep41: bool,
-    verify_sep40: bool,
+    sep_checks: SepChecks,
     suggest_patch: bool,
     extra_excludes: &'a [String],
+    output: Option<&'a Path>,
+    color: bool,
 }
 
 /// Options passed to `sorark diff`.
 struct DiffOptions<'a> {
     old: Option<&'a Path>,
+    old_contract: Option<&'a str>,
+    network: &'a str,
+    rpc_url: Option<&'a str>,
     new: Option<&'a Path>,
     old_rev: Option<&'a str>,
     new_rev: Option<&'a str>,
     repo_path: &'a Path,
     format: OutputFormat,
     min_severity: Option<Severity>,
+    output: Option<&'a Path>,
+    color: bool,
 }
 
 /// Dispatches the parsed [`Cli`] arguments to the selected subcommand handler.
 pub fn execute(cli: Cli) -> Result<ExitCode> {
     let mut config = load_config(cli.config.as_deref())?;
 
-    // --deny-warnings is shorthand for --fail-on-severity warning
-    let fail_on_severity = if cli.deny_warnings {
-        Some(FailOnSeverity::Warning)
-    } else {
-        cli.fail_on_severity.clone()
+    // Resolve effective failure threshold:
+    // - `--fail-on-severity <SEV>` explicitly sets the threshold; if `--deny-warnings` is also
+    //   passed, pick the stricter of the two (Info < Warning < Error).
+    // - Otherwise `--deny-warnings` implies `Warning`.
+    // - Otherwise `fail_on_warnings = true` in `sorark.toml` implies `Warning`.
+    let fail_on_severity = match (&cli.fail_on_severity, cli.deny_warnings) {
+        (Some(sev), true) => Some(sev.clone().min(FailOnSeverity::Warning)),
+        (Some(sev), false) => Some(sev.clone()),
+        (None, true) => Some(FailOnSeverity::Warning),
+        (None, false) if config.fail_on_warnings => Some(FailOnSeverity::Warning),
+        (None, false) => None,
     };
 
-    // #42: config.fail_on_warnings from sorark.toml must be honoured even
-    // when neither --fail-on-severity nor --deny-warnings was supplied.
-    let fail_on_severity = if fail_on_severity.is_none() && config.fail_on_warnings {
-        Some(FailOnSeverity::Warning)
-    } else {
-        fail_on_severity
-    };
-
-    // Keep config.fail_on_warnings in sync for backwards-compatible internal use
-    if matches!(
+    // Keep config.fail_on_warnings in sync for internal consumers (e.g. sorark-diff)
+    config.fail_on_warnings = matches!(
         fail_on_severity,
         Some(FailOnSeverity::Warning) | Some(FailOnSeverity::Info)
-    ) {
-        config.fail_on_warnings = true;
-    }
+    );
 
     match cli.command {
         Commands::Lint {
@@ -75,47 +105,75 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
             min_severity,
             sep41,
             sep40,
+            sep050,
             suggest_patch,
             exclude,
+            output,
         } => run_lint(
             &LintOptions {
                 path: &path,
                 format,
                 rule_filter: rule.as_deref(),
                 min_severity,
-                verify_sep41: sep41,
-                verify_sep40: sep40,
+                sep_checks: SepChecks {
+                    sep40,
+                    sep41,
+                    sep050,
+                },
                 suggest_patch,
                 extra_excludes: &exclude,
+                color: use_color(cli.no_color, output.as_deref()),
+                output: output.as_deref(),
             },
             &config,
             fail_on_severity.as_ref(),
         ),
         Commands::Diff {
             old,
+            old_contract,
+            network,
+            rpc_url,
             new,
             old_rev,
             new_rev,
             path,
             format,
             min_severity,
+            output,
         } => run_diff(
             &DiffOptions {
                 old: old.as_deref(),
+                old_contract: old_contract.as_deref(),
+                network: &network,
+                rpc_url: rpc_url.as_deref(),
                 new: new.as_deref(),
                 old_rev: old_rev.as_deref(),
                 new_rev: new_rev.as_deref(),
                 repo_path: &path,
                 format,
                 min_severity,
+                color: use_color(cli.no_color, output.as_deref()),
+                output: output.as_deref(),
             },
             &config,
             fail_on_severity.as_ref(),
         ),
-        Commands::Inspect { wasm, format } => {
-            run_inspect(&wasm, format, &config, fail_on_severity.as_ref())
-        }
-        Commands::Rules { format, explain } => run_rules(format, explain.as_deref()),
+        Commands::Inspect {
+            wasm,
+            format,
+            output,
+        } => run_inspect(
+            &wasm,
+            format,
+            output.as_deref(),
+            &config,
+            fail_on_severity.as_ref(),
+        ),
+        Commands::Rules {
+            format,
+            explain,
+            category,
+        } => run_rules(format, explain.as_deref(), category),
         Commands::Init {
             output,
             force,
@@ -140,16 +198,14 @@ fn run_lint(
         let report = inspect_wasm_file(opts.path, &effective_config)?;
         (report.module, report.diagnostics)
     } else {
-        let report = scan_rust_path(opts.path, &effective_config)?;
-        (report.context.module, report.diagnostics)
+        match scan_rust_path(opts.path, &effective_config) {
+            Ok(report) => (report.context.module, report.diagnostics),
+            Err(AstEngineError::NoRustFiles { .. }) => return Ok(ExitCode::SUCCESS),
+            Err(e) => return Err(e.into()),
+        }
     };
 
-    if opts.verify_sep41 {
-        diagnostics.extend(check_sep41_conformance(&module, &effective_config));
-    }
-    if opts.verify_sep40 {
-        diagnostics.extend(check_sep40_conformance(&module, &effective_config));
-    }
+    diagnostics.extend(opts.sep_checks.run(&module, &effective_config));
 
     if let Some(filter) = opts.rule_filter {
         diagnostics.retain(|d| d.rule_id.eq_ignore_ascii_case(filter));
@@ -158,15 +214,16 @@ fn run_lint(
         diagnostics.retain(|d| d.severity >= min_sev);
     }
 
-    let rendered = render_diagnostics(&diagnostics, opts.format)?;
-    print!("{rendered}");
+    let mut rendered = render_diagnostics(&diagnostics, opts.format, opts.color)?;
 
     if opts.suggest_patch {
-        let patch = generate_suggested_ttl_patches(&diagnostics);
+        let patch = render_suggested_patches(&diagnostics);
         if !patch.is_empty() {
-            print!("\n{patch}");
+            rendered.push('\n');
+            rendered.push_str(&patch);
         }
     }
+    emit_report(&rendered, opts.output)?;
 
     Ok(exit_code_for_diagnostics_with_severity(
         &diagnostics,
@@ -174,43 +231,69 @@ fn run_lint(
     ))
 }
 
-/// Executes `sorark diff` between a baseline (`--old` or `--old-rev`) and candidate (`--new` or `--new-rev`) contract.
+/// Executes `sorark diff` between a baseline (`--old`, `--old-contract`, or `--old-rev`) and
+/// candidate (`--new` or `--new-rev`) contract, diffing against the live on-chain bytecode
+/// when `--old-contract <C...> --network <testnet|mainnet|futurenet>` is supplied.
 fn run_diff(
     opts: &DiffOptions<'_>,
     config: &SorarkConfig,
     fail_on_severity: Option<&FailOnSeverity>,
 ) -> Result<ExitCode> {
-    let (old_module, new_module) = match (opts.old, opts.new, opts.old_rev, opts.new_rev) {
-        (Some(old_path), Some(new_path), None, None) => {
-            let old_mod = load_contract_module(old_path, config).with_context(|| {
-                format!(
-                    "Failed to load baseline (--old) contract `{}`",
-                    old_path.display()
-                )
-            })?;
-            let new_mod = load_contract_module(new_path, config).with_context(|| {
-                format!(
-                    "Failed to load candidate (--new) contract `{}`",
-                    new_path.display()
-                )
-            })?;
-            (old_mod, new_mod)
-        }
-        (None, None, Some(old_rev), Some(new_rev)) => {
-            let old_mod = load_contract_module_from_git_rev(opts.repo_path, old_rev, config)
-                .with_context(|| {
-                    format!("Failed to load baseline (--old-rev `{old_rev}`) from git")
-                })?;
-            let new_mod = load_contract_module_from_git_rev(opts.repo_path, new_rev, config)
-                .with_context(|| {
-                    format!("Failed to load candidate (--new-rev `{new_rev}`) from git")
-                })?;
-            (old_mod, new_mod)
-        }
-        _ => {
+    let (old_module, new_module) = if let Some(contract_id) = opts.old_contract {
+        let Some(new_path) = opts.new else {
             bail!(
-                "Specify either `--old <PATH> --new <PATH>` or `--old-rev <GIT_REF> --new-rev <GIT_REF> [--path <DIR>]`."
+                "`--old-contract <CONTRACT_ID>` requires `--new <PATH>` for the candidate (`v2`) contract."
             );
+        };
+        let network = rpc::resolve_network(opts.network, opts.rpc_url);
+        let wasm_bytes = rpc::fetch_live_wasm(contract_id, &network).with_context(|| {
+            format!(
+                "Failed to fetch the live WASM for contract `{contract_id}` from `{}`",
+                network.rpc_url()
+            )
+        })?;
+        let report = inspect_wasm_bytes(contract_id, contract_id, &wasm_bytes, config)?;
+        let old_mod = report.module;
+        let new_mod = load_contract_module(new_path, config).with_context(|| {
+            format!(
+                "Failed to load candidate (--new) contract `{}`",
+                new_path.display()
+            )
+        })?;
+        (old_mod, new_mod)
+    } else {
+        match (opts.old, opts.new, opts.old_rev, opts.new_rev) {
+            (Some(old_path), Some(new_path), None, None) => {
+                let old_mod = load_contract_module(old_path, config).with_context(|| {
+                    format!(
+                        "Failed to load baseline (--old) contract `{}`",
+                        old_path.display()
+                    )
+                })?;
+                let new_mod = load_contract_module(new_path, config).with_context(|| {
+                    format!(
+                        "Failed to load candidate (--new) contract `{}`",
+                        new_path.display()
+                    )
+                })?;
+                (old_mod, new_mod)
+            }
+            (None, None, Some(old_rev), Some(new_rev)) => {
+                let old_mod = load_contract_module_from_git_rev(opts.repo_path, old_rev, config)
+                    .with_context(|| {
+                        format!("Failed to load baseline (--old-rev `{old_rev}`) from git")
+                    })?;
+                let new_mod = load_contract_module_from_git_rev(opts.repo_path, new_rev, config)
+                    .with_context(|| {
+                        format!("Failed to load candidate (--new-rev `{new_rev}`) from git")
+                    })?;
+                (old_mod, new_mod)
+            }
+            _ => {
+                bail!(
+                    "Specify either `--old <PATH> --new <PATH>`, `--old-contract <CONTRACT_ID> --network <NETWORK> --new <PATH>`, or `--old-rev <GIT_REF> --new-rev <GIT_REF> [--path <DIR>]`."
+                );
+            }
         }
     };
 
@@ -219,117 +302,25 @@ fn run_diff(
         diff_report.diagnostics.retain(|d| d.severity >= min_sev);
     }
 
-    let rendered = render_diagnostics(&diff_report.diagnostics, opts.format)?;
-    print!("{rendered}");
+    let rendered = render_diagnostics(&diff_report.diagnostics, opts.format, opts.color)?;
+    emit_report(&rendered, opts.output)?;
     Ok(exit_code_for_diagnostics_with_severity(
         &diff_report.diagnostics,
         fail_on_severity,
     ))
 }
 
-/// Extracts `.rs` files from a Git revision (`git ls-tree` + `git show`) into a temporary workspace
-/// and parses them into a [`ContractModule`].
-fn load_contract_module_from_git_rev(
-    repo_path: &Path,
-    rev: &str,
-    config: &SorarkConfig,
-) -> Result<ContractModule> {
-    let ls_out = Command::new("git")
-        .current_dir(repo_path)
-        .args(["ls-tree", "-r", "--name-only", rev])
-        .output()
-        .context("Failed to invoke `git ls-tree`")?;
-
-    if !ls_out.status.success() {
-        bail!(
-            "`git ls-tree -r --name-only {rev}` failed: {}",
-            String::from_utf8_lossy(&ls_out.stderr).trim()
-        );
-    }
-
-    let tmp_dir = tempfile::tempdir().context("Failed to create temporary git extraction dir")?;
-    let listing = String::from_utf8_lossy(&ls_out.stdout);
-    let mut extracted_count = 0usize;
-
-    for rel_file in listing.lines().filter(|l| l.ends_with(".rs")) {
-        let spec = format!("{rev}:{rel_file}");
-        let show_out = Command::new("git")
-            .current_dir(repo_path)
-            .args(["show", &spec])
-            .output()
-            .with_context(|| format!("Failed to invoke `git show {spec}`"))?;
-
-        if !show_out.status.success() {
-            bail!(
-                "`git show {spec}` failed: {}",
-                String::from_utf8_lossy(&show_out.stderr).trim()
-            );
-        }
-
-        let dest = tmp_dir.path().join(rel_file);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&dest, &show_out.stdout)?;
-        extracted_count += 1;
-    }
-
-    if extracted_count == 0 {
-        bail!("Git revision `{rev}` contains no `.rs` source files");
-    }
-
-    let mut report = scan_rust_path(tmp_dir.path(), config)?;
-    report.context.module.name = rev.to_string();
-    Ok(report.context.module)
-}
-
-/// Generates unified diff auto-remediation suggestions for `ARK-STOR-002` (missing `extend_ttl`) findings.
-fn generate_suggested_ttl_patches(diagnostics: &[Diagnostic]) -> String {
-    let mut out = String::new();
-    for d in diagnostics {
-        if d.rule_id != "ARK-STOR-002" {
-            continue;
-        }
-        let Some(span) = &d.span else {
-            continue;
-        };
-        let snippet = span.snippet.as_deref().unwrap_or("");
-        let suggested_call = if snippet.contains(".instance()") {
-            "env.storage().instance().extend_ttl(17_280, 518_400);".to_string()
-        } else {
-            let key_arg = extract_first_arg_from_set_snippet(snippet).unwrap_or("&key");
-            format!("env.storage().persistent().extend_ttl({key_arg}, 17_280, 518_400);")
-        };
-
-        let _ = writeln!(out, "--- a/{}", span.file);
-        let _ = writeln!(out, "+++ b/{}", span.file);
-        let _ = writeln!(out, "@@ -{},1 +{},2 @@", span.line, span.line);
-        let _ = writeln!(out, " {snippet}");
-        let _ = writeln!(out, "+{suggested_call}");
-    }
-    out
-}
-
-/// Extracts the first argument (`&key`) from a `.set(&key, &val)` or `.update(&key, ...)` source line snippet.
-fn extract_first_arg_from_set_snippet(snippet: &str) -> Option<&str> {
-    let marker_pos = snippet.find(".set(").or_else(|| snippet.find(".update("))?;
-    let after_open = &snippet[marker_pos..];
-    let open_paren = after_open.find('(')?;
-    let args_slice = &after_open[open_paren + 1..];
-    let comma = args_slice.find(',')?;
-    Some(args_slice[..comma].trim())
-}
-
 /// Executes `sorark inspect` on a compiled `.wasm` binary.
 fn run_inspect(
     wasm: &Path,
     format: OutputFormat,
+    output: Option<&Path>,
     config: &SorarkConfig,
     fail_on_severity: Option<&FailOnSeverity>,
 ) -> Result<ExitCode> {
     let report = inspect_wasm_file(wasm, config)?;
     let rendered = render_wasm_inspection(&report, format)?;
-    print!("{rendered}");
+    emit_report(&rendered, output)?;
     Ok(exit_code_for_diagnostics_with_severity(
         &report.diagnostics,
         fail_on_severity,
@@ -337,7 +328,11 @@ fn run_inspect(
 }
 
 /// Executes `sorark rules` to print the built-in SORARK rule catalog or explain a single rule.
-fn run_rules(format: OutputFormat, explain_rule_id: Option<&str>) -> Result<ExitCode> {
+fn run_rules(
+    format: OutputFormat,
+    explain_rule_id: Option<&str>,
+    category: Option<RuleCategory>,
+) -> Result<ExitCode> {
     if let Some(rule_id) = explain_rule_id {
         let Some(rule) = find_rule_descriptor(rule_id) else {
             bail!(
@@ -349,7 +344,10 @@ fn run_rules(format: OutputFormat, explain_rule_id: Option<&str>) -> Result<Exit
         return Ok(ExitCode::SUCCESS);
     }
 
-    let catalog = builtin_rule_catalog();
+    let mut catalog = builtin_rule_catalog();
+    if let Some(category) = category {
+        catalog.retain(|rule| rule.category == category);
+    }
     let rendered = render_rule_catalog(&catalog, format)?;
     print!("{rendered}");
     Ok(ExitCode::SUCCESS)
@@ -373,6 +371,31 @@ fn run_init(output: &Path, force: bool, profile: &InitProfile) -> Result<ExitCod
     Ok(ExitCode::SUCCESS)
 }
 
+/// Decides whether text output should be colored: only when writing to standard output,
+/// that stream is a terminal, `--no-color` was not passed, and `NO_COLOR` is unset or empty
+/// (see <https://no-color.org>).
+fn use_color(no_color_flag: bool, output: Option<&Path>) -> bool {
+    let no_color_env = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    !no_color_flag && !no_color_env && output.is_none() && std::io::stdout().is_terminal()
+}
+
+/// Writes a rendered report to `output` (creating its parent directories) or, when
+/// `output` is `None`, to standard output.
+fn emit_report(rendered: &str, output: Option<&Path>) -> Result<()> {
+    let Some(path) = output else {
+        print!("{rendered}");
+        return Ok(());
+    };
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create output directory `{}`", parent.display()))?;
+    }
+    std::fs::write(path, rendered)
+        .with_context(|| format!("Failed to write report to `{}`", path.display()))
+}
+
 /// Loads `sorark.toml` from `explicit_path`, or from `./sorark.toml` if present,
 /// falling back to [`SorarkConfig::default`].
 fn load_config(explicit_path: Option<&Path>) -> Result<SorarkConfig> {
@@ -388,7 +411,11 @@ fn load_config(explicit_path: Option<&Path>) -> Result<SorarkConfig> {
 
 /// Returns `true` if `path` points to a `.wasm` file on disk.
 fn is_wasm_path(path: &Path) -> bool {
-    path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("wasm")
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"))
 }
 
 /// Loads a [`ContractModule`] from either a compiled `.wasm` binary or a Rust source path.

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/sorark-labs/sorark/main/schemas/sorark.toml.json",
+  "title": "SORARK Configuration",
+  "description": "Schema for sorark.toml workspace configuration files.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "min_persistent_ttl": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 4096,
+      "description": "Minimum allowed TTL extension target for persistent/instance entries (ledgers). Mainnet default: 4096 (~5.6 hours)."
+    },
+    "type": [1,2,3,4,5]
+    "min_temp_ttl": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 16,
+      "description": "Minimum allowed TTL extension target for temporary entries (ledgers). Mainnet default: 16 (~80 seconds)."
+    },
+    "max_entry_ttl": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 3110400,
+      "description": "Maximum allowed TTL extension target (ledgers). Mainnet default: 3,110,400 (~180 days)."
+    },
+    "wasm_warn_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 49152,
+      "description": "Compiled .wasm binary size threshold in bytes that triggers a warning. Default: 49152 (48 KiB)."
+    },
+    "wasm_max_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 65536,
+      "description": "Compiled .wasm binary size hard ceiling in bytes that triggers an error. Default: 65536 (64 KiB)."
+    },
+    "wasm_max_initial_memory_pages": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 16,
+      "description": "Maximum recommended initial WASM linear memory pages (each page is 64 KiB). Default: 16 pages (1 MiB)."
+    },
+    "wasm_max_exports": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 64,
+      "description": "Maximum recommended exported WASM symbol count. Default: 64."
+    },
+    "struct_warn_xdr_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 4096,
+      "description": "Serialized XDR byte size threshold for a #[contracttype] struct above which ARK-FOOT-001 emits a warning. Default: 4096 bytes."
+    },
+    "fail_on_warnings": {
+      "type": "boolean",
+      "default": false,
+      "description": "Treat warnings as errors in CLI exit code calculation."
+    },
+    "disabled_rules": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^ARK-[A-Z]+-[0-9]+$"
+      },
+      "default": [],
+      "description": "List of rule IDs to disable globally (e.g. [\"ARK-UPG-002\"])."
+    },
+    "exclude_paths": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": ["target", ".git"],
+      "description": "Directory or file path substrings to exclude when scanning directories."
+    },
+    "rules": {
+      "type": "object",
+      "description": "Per-rule overrides keyed by rule ID (e.g. [rules.ARK-STOR-002]).",
+      "additionalProperties": {
+        "$ref": "#/$defs/RuleOverride"
+      }
+    }
+  },
+  "$defs": {
+    "RuleOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-rule configuration under [rules.<RULE_ID>].",
+      "properties": {
+        "severity": {
+          "type": "string",
+          "enum": ["info", "warning", "error"],
+          "description": "Override the default severity for this rule."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Set to false to disable this rule without adding it to disabled_rules."
+        }
+      }
+    }
+  }
+}

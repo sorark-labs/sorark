@@ -12,6 +12,14 @@ use wasmparser::{
     ImportSectionReader, MemorySectionReader, Operator, Parser, Payload,
 };
 
+/// Substrings in WASM data/custom sections indicating unstripped Rust panic/debug paths.
+const PANIC_STRING_MARKERS: &[&str] = &[
+    "core::panicking",
+    "called Option::unwrap()",
+    ".cargo/registry",
+    "src/",
+];
+
 /// Walks all WebAssembly sections in `bytes`, populating `metrics` and returning
 /// every [`ScSpecEntry`] decoded from the `contractspecv0` custom section.
 pub(crate) fn parse_wasm_sections(
@@ -31,24 +39,10 @@ pub(crate) fn parse_wasm_sections(
             Payload::ImportSection(reader) => record_imports(path_label, reader, metrics)?,
             Payload::ExportSection(reader) => record_exports(path_label, reader, metrics)?,
             Payload::MemorySection(reader) => record_memory(path_label, reader, metrics)?,
-            Payload::CodeSectionEntry(body) => record_code_body(path_label, body, metrics)?,
+            Payload::CodeSectionEntry(body) => record_code_body(path_label, &body, metrics)?,
             Payload::DataSection(reader) => record_data_section(path_label, reader, metrics)?,
             Payload::CustomSection(section) => {
-                for marker in [
-                    "core::panicking",
-                    "called Option::unwrap()",
-                    ".cargo/registry",
-                    "src/",
-                ] {
-                    if section
-                        .data()
-                        .windows(marker.len())
-                        .any(|w| w == marker.as_bytes())
-                        && !metrics.panic_string_matches.iter().any(|m| m == marker)
-                    {
-                        metrics.panic_string_matches.push(marker.to_string());
-                    }
-                }
+                scan_panic_string_markers(section.data(), metrics);
                 decode_custom_section(path_label, &section, metrics, &mut spec_entries)?;
             }
             _ => {}
@@ -68,37 +62,61 @@ fn record_data_section(
             path: path_label.to_string(),
             message: err.to_string(),
         })?;
-        for marker in [
-            "core::panicking",
-            "called Option::unwrap()",
-            ".cargo/registry",
-            "src/",
-        ] {
-            if segment
-                .data
-                .windows(marker.len())
-                .any(|w| w == marker.as_bytes())
-                && !metrics.panic_string_matches.iter().any(|m| m == marker)
-            {
-                metrics.panic_string_matches.push(marker.to_string());
-            }
-        }
+        scan_panic_string_markers(segment.data, metrics);
     }
     Ok(())
 }
 
-/// Counts host imports declared in the WebAssembly Import section.
+/// Scans raw section bytes for unstripped Rust panic/debug path markers.
+fn scan_panic_string_markers(bytes: &[u8], metrics: &mut WasmMetrics) {
+    for marker in PANIC_STRING_MARKERS {
+        if bytes.windows(marker.len()).any(|w| w == marker.as_bytes())
+            && !metrics.panic_string_matches.iter().any(|m| m == marker)
+        {
+            metrics.panic_string_matches.push((*marker).to_string());
+        }
+    }
+}
+
+/// Counts host imports declared in the WebAssembly Import section and records their names.
 fn record_imports(
     path_label: &str,
     reader: ImportSectionReader<'_>,
     metrics: &mut WasmMetrics,
 ) -> Result<(), WasmEngineError> {
     for import in reader {
-        let _ = import.map_err(|err| WasmEngineError::WasmParse {
+        let import = import.map_err(|err| WasmEngineError::WasmParse {
             path: path_label.to_string(),
             message: err.to_string(),
         })?;
-        metrics.import_count += 1;
+        let mut record = |module: &str, name: &str, ty: wasmparser::TypeRef| {
+            metrics.import_count += 1;
+            metrics.host_import_names.push(format!("{module}::{name}"));
+            if let wasmparser::TypeRef::Memory(memory) = ty {
+                record_memory_type(metrics, memory);
+            }
+        };
+        match import {
+            wasmparser::Imports::Single(_, item) => record(item.module, item.name, item.ty),
+            wasmparser::Imports::Compact1 { module, items } => {
+                for item in items {
+                    let item = item.map_err(|err| WasmEngineError::WasmParse {
+                        path: path_label.to_string(),
+                        message: err.to_string(),
+                    })?;
+                    record(module, item.name, item.ty);
+                }
+            }
+            wasmparser::Imports::Compact2 { module, ty, names } => {
+                for name in names {
+                    let name = name.map_err(|err| WasmEngineError::WasmParse {
+                        path: path_label.to_string(),
+                        message: err.to_string(),
+                    })?;
+                    record(module, name, ty);
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -133,16 +151,28 @@ fn record_memory(
             path: path_label.to_string(),
             message: err.to_string(),
         })?;
-        metrics.initial_memory_pages = Some(mem.initial);
-        metrics.max_memory_pages = mem.maximum;
+        record_memory_type(metrics, mem);
     }
     Ok(())
+}
+
+// Report the largest initial memory declaration, regardless of whether it is
+// imported or defined. Preserve its corresponding maximum rather than allowing
+// a later smaller memory to hide an earlier declaration.
+fn record_memory_type(metrics: &mut WasmMetrics, memory: wasmparser::MemoryType) {
+    if metrics
+        .initial_memory_pages
+        .is_none_or(|current| memory.initial > current)
+    {
+        metrics.initial_memory_pages = Some(memory.initial);
+        metrics.max_memory_pages = memory.maximum;
+    }
 }
 
 /// Scans a WebAssembly function body for IEEE-754 floating-point (`f32`/`f64`) operators.
 fn record_code_body(
     path_label: &str,
-    body: FunctionBody<'_>,
+    body: &FunctionBody<'_>,
     metrics: &mut WasmMetrics,
 ) -> Result<(), WasmEngineError> {
     let mut reader = body
@@ -202,7 +232,13 @@ fn decode_contractspecv0(
     data: &[u8],
     spec_entries: &mut Vec<ScSpecEntry>,
 ) -> Result<(), WasmEngineError> {
-    let mut limited = Limited::new(Cursor::new(data), Limits::none());
+    let mut limited = Limited::new(
+        Cursor::new(data),
+        Limits {
+            depth: 64,
+            len: data.len(),
+        },
+    );
     for entry_res in ScSpecEntry::read_xdr_iter(&mut limited) {
         let entry = entry_res.map_err(|source| WasmEngineError::XdrDecode {
             path: path_label.to_string(),
@@ -221,7 +257,13 @@ fn decode_contractenvmetav0(
     data: &[u8],
     metrics: &mut WasmMetrics,
 ) -> Result<(), WasmEngineError> {
-    let mut limited = Limited::new(Cursor::new(data), Limits::none());
+    let mut limited = Limited::new(
+        Cursor::new(data),
+        Limits {
+            depth: 64,
+            len: data.len(),
+        },
+    );
     for entry_res in ScEnvMetaEntry::read_xdr_iter(&mut limited) {
         let entry = entry_res.map_err(|source| WasmEngineError::XdrDecode {
             path: path_label.to_string(),
@@ -244,7 +286,13 @@ fn decode_contractmetav0(
     data: &[u8],
     metrics: &mut WasmMetrics,
 ) -> Result<(), WasmEngineError> {
-    let mut limited = Limited::new(Cursor::new(data), Limits::none());
+    let mut limited = Limited::new(
+        Cursor::new(data),
+        Limits {
+            depth: 64,
+            len: data.len(),
+        },
+    );
     for entry_res in ScMetaEntry::read_xdr_iter(&mut limited) {
         let entry = entry_res.map_err(|source| WasmEngineError::XdrDecode {
             path: path_label.to_string(),

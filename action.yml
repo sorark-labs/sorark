@@ -158,8 +158,10 @@ runs:
         mkdir -p "$(dirname "$REPORT")"
         STDERR_FILE="$RUNNER_TEMP/sorark-stderr.txt"
 
+        set +e
         sorark "${GLOBAL[@]}" "${CMD[@]}" > "$REPORT" 2> "$STDERR_FILE"
         code=$?
+        set -e
 
         cat "$REPORT"
         cat "$STDERR_FILE" >&2
@@ -169,7 +171,9 @@ runs:
           {
             echo "### SORARK ($INPUT_COMMAND)"
             echo
-            sorark "${CMD[@]}" 2>/dev/null || echo "Markdown report unavailable."
+            set +e
+            sorark "${GLOBAL[@]}" "${CMD[@]}" 2>/dev/null
+            set -e
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
         fi
 

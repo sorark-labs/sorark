@@ -37,7 +37,10 @@ impl AstRule for StateMutationAfterExternalCallRule {
                     op.kind,
                     StorageOpKind::Set | StorageOpKind::Update | StorageOpKind::Remove
                 );
-                if !is_write || op.seq <= first_call || ctx.is_suppressed(&func.file, op.line, self.id()) {
+                if !is_write
+                    || op.seq <= first_call
+                    || ctx.is_suppressed(&func.file, op.line, self.id())
+                {
                     continue;
                 }
                 out.push(
